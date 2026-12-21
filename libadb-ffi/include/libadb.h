@@ -86,9 +86,9 @@ typedef enum {
      * where the call waits for STLS. Nothing was signed for it and no
      * key was sent. */
     ADB_ERR_TLS_NOT_OFFERED = 14,
-    /* The deadline a call was given for connection setup, timeout_ms of
-     * its options, passed before the call was done. What it had opened
-     * is closed, and there is no handle. */
+    /* The deadline a call was given, timeout_ms of its options, passed
+     * before the connect or the pairing was done. What the call had
+     * opened is closed, and there is no handle. */
     ADB_ERR_TIMEOUT         = 15,
     ADB_ERR_INTERNAL        = 255
 } adb_status_t;
@@ -331,7 +331,7 @@ void adb_key_free(adb_key_t *key);
 /* ---- pairing (Android 11+ wireless debugging) ---------------------
  *
  * Present only when libadb-ffi is built with --features pairing: the
- * symbol does not exist otherwise, and a program calling it fails to
+ * symbols do not exist otherwise, and a program calling one fails to
  * link rather than at run time.
  */
 
@@ -378,8 +378,8 @@ void adb_key_free(adb_key_t *key);
  * ADB_ERR_PAIRING is the device saying no (wrong code, or it ended the
  * exchange); ADB_ERR_CONNECT means nothing answered at that address,
  * typically a pairing port that has already closed; ADB_ERR_IO is a
- * connection that broke part way. Blocks until the exchange ends;
- * there is no timeout.
+ * connection that broke part way. Blocks until the exchange ends, with
+ * no timeout: adb_pair_with_options() takes one.
  */
 adb_status_t adb_pair(
     const char *uri,
@@ -389,6 +389,47 @@ adb_status_t adb_pair(
     uint8_t    *guid,
     size_t      guid_cap,
     size_t     *out_guid_len);
+
+/*
+ * Options for adb_pair_with_options(). Start from ADB_PAIR_OPTIONS_INIT.
+ *
+ *   size    sizeof(adb_pair_options_t), which the initializer fills in.
+ *           A size the library does not know is ADB_ERR_INVALID_ARG, as
+ *           for adb_connect_options_t.
+ *   timeout_ms
+ *           how long the whole call may take, in milliseconds; 0 for no
+ *           deadline. One clock over the dial, the TLS handshake and
+ *           the exchange, as adb_connect_options_t describes it, with
+ *           the same exception for resolving a host name. Past it the
+ *           call returns ADB_ERR_TIMEOUT and closes the connection.
+ *
+ * ADB_ERR_TIMEOUT says the host gave up, not what the device did. The
+ * host's key goes out before the device's answer comes back, so a
+ * deadline that falls between the two leaves a device that may already
+ * have stored the key. Try adb_connect() before pairing again: the
+ * pairing port is gone if it did.
+ */
+typedef struct {
+    size_t   size;
+    uint32_t timeout_ms;
+} adb_pair_options_t;
+
+#define ADB_PAIR_OPTIONS_INIT { sizeof(adb_pair_options_t), 0 }
+
+/*
+ * adb_pair() under `options`; the other arguments are adb_pair()'s.
+ * NULL options, or ADB_PAIR_OPTIONS_INIT untouched, make this call
+ * adb_pair().
+ */
+adb_status_t adb_pair_with_options(
+    const char               *uri,
+    const char               *priv_key_pem,
+    const char               *pub_key,
+    const char               *code,
+    const adb_pair_options_t *options,
+    uint8_t                  *guid,
+    size_t                    guid_cap,
+    size_t                   *out_guid_len);
 
 /*
  * Set the receive and send timeouts of a tcp:// connection, in

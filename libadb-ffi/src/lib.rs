@@ -41,6 +41,13 @@
 //! against the device's pairing dialog: the one way to put a key on a
 //! device that has never seen it without a USB cable.
 //!
+//! # Deadlines
+//!
+//! [`adb_connect`] and `adb_pair` wait on the device for as long as it
+//! takes. [`adb_connect_with_options`] and `adb_pair_with_options` take
+//! a `timeout_ms`: one clock over the dial and the whole exchange, past
+//! which the call is [`AdbStatus::Timeout`] and leaves nothing open.
+//!
 //! [`Reader`]: libadb::Reader
 //! [`Reader::run`]: libadb::Reader::run
 //! [`Writer`]: libadb::Writer
@@ -88,9 +95,11 @@ pub use incoming::{adb_accept_channel, adb_incoming_accept, adb_incoming_reject}
 pub use keys::{
     adb_key_free, adb_key_load_or_generate, adb_key_private_key_pem, adb_key_public_key, adb_key_t,
 };
+#[cfg(feature = "pairing")]
+pub use options::adb_pair_options_t;
 pub use options::{adb_connect_options_t, ADB_CONNECT_REQUIRE_TLS};
 #[cfg(feature = "pairing")]
-pub use pairing::adb_pair;
+pub use pairing::{adb_pair, adb_pair_with_options};
 pub use reverse::{
     adb_reverse_forward, adb_reverse_list, adb_reverse_remove, adb_reverse_remove_all,
 };

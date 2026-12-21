@@ -37,6 +37,9 @@ pub enum Conduct {
     /// Hang up after reading the host's SPAKE2 message, as a device
     /// whose dialog was dismissed would.
     QuitEarly,
+    /// Read the host's SPAKE2 message and answer nothing, holding the
+    /// connection until the host lets go of it.
+    Stall,
 }
 
 /// What the device came away with.
@@ -46,6 +49,8 @@ pub struct DeviceOutcome {
     pub learned_key: Option<String>,
     /// Whether the device could open the host's message at all.
     pub opened: bool,
+    /// Whether the device, waiting on the host, saw it hang up.
+    pub host_left: bool,
 }
 
 #[derive(Debug)]
@@ -140,16 +145,26 @@ pub fn spawn_pairing_device_that(
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
 
+    // Minted before the host can dial: a test that gives the host a
+    // deadline must not spend it on the device making its certificate.
+    let config = device_config();
+
     let handle = std::thread::spawn(move || {
         let (socket, _) = listener.accept().unwrap();
-        let conn = ServerConnection::new(device_config()).unwrap();
+        // Set while the host is still there: macOS refuses socket
+        // options once the peer has gone.
+        socket
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        let conn = ServerConnection::new(config).unwrap();
         let mut tls = StreamOwned::new(conn, socket);
         let mut outcome = DeviceOutcome::default();
 
         // Reading drives the handshake to completion, which the
         // exporter needs.
         let mut header = [0u8; 6];
-        if tls.read_exact(&mut header).is_err() {
+        if let Err(e) = tls.read_exact(&mut header) {
+            outcome.host_left = hung_up(&e);
             return outcome;
         }
 
@@ -167,6 +182,17 @@ pub fn spawn_pairing_device_that(
         if let Conduct::QuitEarly = conduct {
             // Dropping the stream is the hang-up: no close_notify, as
             // a dialog dismissed mid-exchange gives none either.
+            return outcome;
+        }
+        if let Conduct::Stall = conduct {
+            let mut sink = [0u8; 64];
+            outcome.host_left = loop {
+                match tls.read(&mut sink) {
+                    Ok(0) => break true,
+                    Ok(_) => {}
+                    Err(e) => break hung_up(&e),
+                }
+            };
             return outcome;
         }
 
@@ -207,6 +233,15 @@ pub fn spawn_pairing_device_that(
     });
 
     (addr, handle)
+}
+
+/// Whether a failed read is the host gone, rather than the device's
+/// own patience running out.
+fn hung_up(error: &std::io::Error) -> bool {
+    !matches!(
+        error.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
 }
 
 fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
