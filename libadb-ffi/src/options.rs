@@ -56,16 +56,8 @@ impl ConnectOptions {
         if options.is_null() {
             return Ok(Self::default());
         }
-        // SAFETY: `size` is the first field, readable per `# Safety`.
-        let size = unsafe { (&raw const (*options).size).read() };
-        let known = size_of::<adb_connect_options_t>();
-        if size != known {
-            return Err(format!(
-                "options size {size} is not one this library knows ({known})"
-            ));
-        }
-        // SAFETY: readable for `size` bytes, which is all of it.
-        let options = unsafe { &*options };
+        // SAFETY: non-null, and readable as its `size` says per `# Safety`.
+        let options = unsafe { read_sized(options) }?;
 
         let unknown = options.flags & !ADB_CONNECT_REQUIRE_TLS;
         if unknown != 0 {
@@ -78,4 +70,61 @@ impl ConnectOptions {
             deadline: Deadline::after_ms(options.timeout_ms),
         })
     }
+}
+
+/// Options for [`adb_pair_with_options`](crate::adb_pair_with_options),
+/// `adb_pair_options_t` in `libadb.h`.
+#[cfg(feature = "pairing")]
+#[repr(C)]
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy)]
+pub struct adb_pair_options_t {
+    /// `sizeof(adb_pair_options_t)` as the caller's header has it. A
+    /// size this library does not know is refused.
+    pub size: usize,
+    /// Milliseconds the whole call may take, from the dial to the end
+    /// of the exchange; 0 for no deadline. Past it the call is
+    /// [`AdbStatus::Timeout`](crate::AdbStatus::Timeout).
+    pub timeout_ms: u32,
+}
+
+#[cfg(feature = "pairing")]
+#[derive(Default)]
+pub(crate) struct PairOptions {
+    pub(crate) deadline: Option<Arc<Deadline>>,
+}
+
+#[cfg(feature = "pairing")]
+impl PairOptions {
+    /// # Safety
+    /// `options` must be NULL or point to a structure readable for as
+    /// many bytes as its `size` field says, that field included.
+    pub(crate) unsafe fn from_ffi(options: *const adb_pair_options_t) -> Result<Self, String> {
+        if options.is_null() {
+            return Ok(Self::default());
+        }
+        // SAFETY: non-null, and readable as its `size` says per `# Safety`.
+        let options = unsafe { read_sized(options) }?;
+        Ok(Self {
+            deadline: Deadline::after_ms(options.timeout_ms),
+        })
+    }
+}
+
+/// Read an options structure whose first field is its own `size`.
+///
+/// # Safety
+/// `options` must point to a `usize`, and to all of `T` if that `usize`
+/// is `size_of::<T>()`.
+unsafe fn read_sized<T: Copy>(options: *const T) -> Result<T, String> {
+    // SAFETY: a `usize` is readable there, per `# Safety`.
+    let size = unsafe { options.cast::<usize>().read() };
+    let known = size_of::<T>();
+    if size != known {
+        return Err(format!(
+            "options size {size} is not one this library knows ({known})"
+        ));
+    }
+    // SAFETY: the size is `T`'s, so all of it is readable per `# Safety`.
+    Ok(unsafe { options.read() })
 }
