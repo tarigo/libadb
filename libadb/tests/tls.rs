@@ -1518,6 +1518,102 @@ async fn a_usb_transport_connects_through_connect_tls_all_the_same() {
 }
 }
 
+/// A device on a plain port: it answers the host's CNXN with `reply`
+/// and gives back the command of whatever the host sends next, or
+/// `None` if the host hangs up instead.
+fn spawn_plain_device(reply: Vec<u8>) -> (SocketAddr, JoinHandle<Option<u32>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let handle = std::thread::spawn(move || {
+        let mut socket = tls_device::accept(&listener);
+        let (command, _, _, _) = read_packet(&mut socket);
+        assert_eq!(command, CMD_CNXN, "the host opens with CNXN");
+        socket.write_all(&reply).unwrap();
+
+        let mut h = [0u8; 24];
+        socket
+            .read_exact(&mut h)
+            .ok()
+            .map(|()| fake_device::decode_header(&h).command)
+    });
+
+    (addr, handle)
+}
+
+async fn failed_tls_only_connect(addr: SocketAddr) -> Error<TlsError<std::io::Error>> {
+    let transport = MaybeTls::plain(rt::wrap(rt::connect(addr).await));
+    let tls = client_config();
+    let connect = Connection::connect_tls_only(
+        transport,
+        test_auth(),
+        HostBanner::Features(&[]),
+        ConnectionConfig::new(),
+        &tls,
+    );
+    match rt::within("the connect", connect).await {
+        Ok(_) => panic!("a device that offers no TLS must not hand back a connection"),
+        Err(e) => e,
+    }
+}
+
+rt_test! {
+async fn a_device_that_demands_tls_ends_up_connected_under_tls_only() {
+    let (addr, device) = spawn_adb_device(KeyPolicy::Accept);
+
+    let transport = MaybeTls::plain(rt::wrap(rt::connect(addr).await));
+    let tls = client_config();
+    let connect = Connection::connect_tls_only(
+        transport,
+        test_auth(),
+        HostBanner::Features(&[]),
+        ConnectionConfig::new(),
+        &tls,
+    );
+    let conn = rt::within("the connect", connect)
+        .await
+        .expect("a device that offers TLS and trusts the key connects");
+
+    assert!(conn.transport().is_tls(), "the session is running");
+    assert_eq!(conn.device_banner(), DEVICE_BANNER);
+    device.join().unwrap();
+}
+}
+
+rt_test! {
+async fn a_token_sent_in_the_clear_is_left_unsigned_under_tls_only() {
+    // Signing it is what a peer in the middle wants: the signature is
+    // good for the device the token came from.
+    let (addr, device) = spawn_plain_device(packet(CMD_AUTH, AUTH_TOKEN, 0, &[7u8; 20]));
+
+    let err = failed_tls_only_connect(addr).await;
+
+    assert!(
+        matches!(err, Error::Protocol(ProtocolError::TlsNotOffered)),
+        "expected TlsNotOffered, got {err:?}"
+    );
+    assert_eq!(
+        device.join().unwrap(),
+        None,
+        "the host hung up without a signature or a key"
+    );
+}
+}
+
+rt_test! {
+async fn a_device_that_connects_in_the_clear_is_refused_under_tls_only() {
+    let (addr, device) = spawn_plain_device(packet(CMD_CNXN, ADB_VERSION, 4096, DEVICE_BANNER));
+
+    let err = failed_tls_only_connect(addr).await;
+
+    assert!(
+        matches!(err, Error::Protocol(ProtocolError::TlsNotOffered)),
+        "expected TlsNotOffered, got {err:?}"
+    );
+    assert_eq!(device.join().unwrap(), None, "the host hung up");
+}
+}
+
 /// A device that asks for TLS, reads the ClientHello, answers it with
 /// `reply` and hangs up, long before the host's certificate could have
 /// reached it.

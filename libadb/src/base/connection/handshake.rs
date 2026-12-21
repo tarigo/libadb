@@ -116,7 +116,7 @@ where
         }
     }
 
-    pub(super) async fn open(&mut self) -> Result<Verdict, Error<<T as ErrorType>::Error>> {
+    pub(super) async fn hello(&mut self) -> Result<Packet, Error<<T as ErrorType>::Error>> {
         let hello = Packet::new(
             Command::Connect,
             command::ADB_VERSION,
@@ -124,8 +124,11 @@ where
             self.banner.clone(),
         );
         self.send(&hello).await?;
+        self.recv().await
+    }
 
-        let pkt = match Verdict::of(self.recv().await?) {
+    pub(super) async fn open(&mut self) -> Result<Verdict, Error<<T as ErrorType>::Error>> {
+        let pkt = match Verdict::of(self.hello().await?) {
             Ok(verdict) => return Ok(verdict),
             Err(pkt) => pkt,
         };

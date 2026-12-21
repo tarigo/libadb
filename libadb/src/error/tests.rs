@@ -54,6 +54,14 @@ fn protocol_display_data_after_stls() {
 }
 
 #[test]
+fn protocol_display_tls_not_offered() {
+    assert_eq!(
+        show(&ProtocolError::TlsNotOffered),
+        "device answered in the clear, without the STLS a TLS-only connection waits for"
+    );
+}
+
+#[test]
 fn auth_display_tls_key_not_trusted_points_at_pairing() {
     assert_eq!(
         show(&AuthError::TlsKeyNotTrusted),
