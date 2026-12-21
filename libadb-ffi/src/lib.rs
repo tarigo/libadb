@@ -62,6 +62,7 @@ mod auth;
 mod block_on;
 mod channel;
 mod connection;
+mod deadline;
 mod error;
 mod feature;
 mod incoming;

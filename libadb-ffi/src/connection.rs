@@ -88,7 +88,9 @@ pub unsafe extern "C" fn adb_connect(
 /// [`adb_connect`] under `options`: with
 /// [`ADB_CONNECT_REQUIRE_TLS`](crate::ADB_CONNECT_REQUIRE_TLS), a
 /// connection that runs over TLS or fails with
-/// [`AdbStatus::TlsNotOffered`]. NULL options make it `adb_connect`.
+/// [`AdbStatus::TlsNotOffered`]; with `timeout_ms`, one deadline over
+/// the dial and the handshake, past which it is [`AdbStatus::Timeout`].
+/// NULL options make it `adb_connect`.
 ///
 /// On failure `*out` is NULL. See `libadb.h`.
 ///
@@ -161,7 +163,7 @@ unsafe fn connect_keyed(
     let pub_key_bytes = pub_key.to_bytes();
     let banner_bytes = banner.to_bytes();
 
-    if let Err(status) = refuse_unmet(options) {
+    if let Err(status) = refuse_unmet(&options) {
         return status;
     }
 
@@ -173,12 +175,12 @@ unsafe fn connect_keyed(
     // SAFETY: `out` is non-null and writable, per `# Safety`.
     unsafe {
         handshake(uri, options.tcp_only(), out, |t| {
-            connect_with_key(t, auth, banner_bytes, options)
+            connect_with_key(t, auth, banner_bytes, &options)
         })
     }
 }
 
-fn refuse_unmet(options: ConnectOptions) -> Result<(), AdbStatus> {
+fn refuse_unmet(options: &ConnectOptions) -> Result<(), AdbStatus> {
     if options.require_tls && cfg!(not(feature = "tls")) {
         return Err(error::fail_invalid_arg(
             "ADB_CONNECT_REQUIRE_TLS needs libadb-ffi built with the `tls` feature",
@@ -230,8 +232,6 @@ pub unsafe extern "C" fn adb_connect_with_authenticator(
     unsafe { handshake(uri, None, out, |t| connect_plain(t, auth, banner_bytes)) }
 }
 
-/// Open `uri`, run `connect` on it and box the split result in a handle.
-///
 /// # Safety
 /// `out` must point to a writable `adb_connection_t*`.
 unsafe fn handshake(
@@ -240,30 +240,37 @@ unsafe fn handshake(
     out: *mut *mut adb_connection_t,
     connect: impl FnOnce(FfiTransport) -> Result<Connection<FfiTransport>, AdbStatus>,
 ) -> AdbStatus {
-    let (t, tcp_socket) = match transport::connect(uri, tcp_only.as_ref()) {
-        Ok(opened) => opened,
-        Err(e) => return error::fail_open(e),
-    };
-
-    let conn = match connect(t) {
-        Ok(c) => c,
+    let deadline = tcp_only.as_ref().and_then(|only| only.deadline.clone());
+    let boxed = match open(uri, tcp_only, connect) {
+        Ok(boxed) => boxed,
+        Err(_) if deadline.is_some_and(|d| d.expired()) => return error::fail_timeout(),
         Err(status) => return status,
     };
+    // SAFETY: writable, per `# Safety`.
+    unsafe { *out = Box::into_raw(boxed) };
+    AdbStatus::Ok
+}
 
-    let (reader, writer) = match conn.split() {
-        Ok(pair) => pair,
-        Err(e) => return error::fail_error(e),
-    };
+fn open(
+    uri: &str,
+    tcp_only: Option<TcpOnly>,
+    connect: impl FnOnce(FfiTransport) -> Result<Connection<FfiTransport>, AdbStatus>,
+) -> Result<Box<adb_connection_t>, AdbStatus> {
+    let (t, tcp_socket) = transport::connect(uri, tcp_only.as_ref()).map_err(error::fail_open)?;
+    let conn = connect(t)?;
 
-    let boxed = Box::new(adb_connection_t {
+    let deadline = tcp_only.as_ref().and_then(|only| only.deadline.as_ref());
+    if let Some((deadline, socket)) = deadline.zip(tcp_socket.as_ref()) {
+        deadline.lift(socket.get_ref()).map_err(error::fail_io)?;
+    }
+
+    let (reader, writer) = conn.split().map_err(error::fail_error)?;
+    Ok(Box::new(adb_connection_t {
         reader: Arc::new(Mutex::new(reader)),
         writer,
         tcp_socket,
         staged_incoming: Mutex::new(None),
-    });
-    // SAFETY: writable, per `# Safety`.
-    unsafe { *out = Box::into_raw(boxed) };
-    AdbStatus::Ok
+    }))
 }
 
 fn connect_plain<A: Authenticator>(
@@ -285,7 +292,7 @@ fn connect_with_key(
     t: FfiTransport,
     auth: auth::FfiAuthenticator,
     banner: &[u8],
-    options: ConnectOptions,
+    options: &ConnectOptions,
 ) -> Result<Connection<FfiTransport>, AdbStatus> {
     if !options.require_tls && matches!(t, FfiTransport::Usb(_)) {
         return connect_plain(t, auth, banner);
@@ -306,7 +313,7 @@ fn connect_with_key(
     t: FfiTransport,
     auth: auth::FfiAuthenticator,
     banner: &[u8],
-    _options: ConnectOptions,
+    _options: &ConnectOptions,
 ) -> Result<Connection<FfiTransport>, AdbStatus> {
     connect_plain(t, auth, banner)
 }

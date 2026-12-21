@@ -45,6 +45,7 @@ fn options(flags: u32) -> adb::adb_connect_options_t {
     adb::adb_connect_options_t {
         size: size_of::<adb::adb_connect_options_t>(),
         flags,
+        timeout_ms: 0,
     }
 }
 
