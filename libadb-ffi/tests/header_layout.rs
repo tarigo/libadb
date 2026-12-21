@@ -48,7 +48,11 @@ fn assert_compiles(checks: &str) {
 
 #[test]
 fn the_connect_options_are_laid_out_as_the_header_says() {
-    assert_compiles(&layout!(adb_connect_options_t { size, flags }));
+    assert_compiles(&layout!(adb_connect_options_t {
+        size,
+        flags,
+        timeout_ms
+    }));
 }
 
 #[test]

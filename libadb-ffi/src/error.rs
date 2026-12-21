@@ -68,6 +68,10 @@ pub enum AdbStatus {
     /// where the call waits for `STLS`. Nothing was signed for it and
     /// no key was sent.
     TlsNotOffered = 14,
+    /// The deadline a call was given for connection setup, `timeout_ms`
+    /// of its options, passed before the call was done. What it had
+    /// opened is closed, and there is no handle.
+    Timeout = 15,
     /// A failure no other status describes, such as a key no
     /// certificate can be built for.
     Internal = 255,
@@ -134,6 +138,11 @@ pub(crate) fn fail_pairing(e: PairingError<std::io::Error>) -> AdbStatus {
     };
     set(e);
     status
+}
+
+pub(crate) fn fail_timeout() -> AdbStatus {
+    set("connection setup did not finish within timeout_ms");
+    AdbStatus::Timeout
 }
 
 pub(crate) fn fail_open(e: OpenError) -> AdbStatus {

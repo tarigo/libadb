@@ -775,6 +775,7 @@ version = "0.9.0"
 dependencies = [
  "aes-gcm",
  "embedded-io",
+ "embedded-io-async",
  "hkdf",
  "libadb",
  "libc",

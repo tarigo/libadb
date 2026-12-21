@@ -39,6 +39,7 @@ fn connect_requiring_tls(uri: &str) -> (adb::AdbStatus, *mut adb::adb_connection
         let options = adb::adb_connect_options_t {
             size: size_of::<adb::adb_connect_options_t>(),
             flags: adb::ADB_CONNECT_REQUIRE_TLS,
+            timeout_ms: 0,
         };
         let mut conn = NonNull::dangling().as_ptr();
         let status = unsafe {

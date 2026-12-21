@@ -86,6 +86,10 @@ typedef enum {
      * where the call waits for STLS. Nothing was signed for it and no
      * key was sent. */
     ADB_ERR_TLS_NOT_OFFERED = 14,
+    /* The deadline a call was given for connection setup, timeout_ms of
+     * its options, passed before the call was done. What it had opened
+     * is closed, and there is no handle. */
+    ADB_ERR_TIMEOUT         = 15,
     ADB_ERR_INTERNAL        = 255
 } adb_status_t;
 
@@ -139,13 +143,39 @@ adb_status_t adb_connect(
  *           refused, never dropped.
  *   flags   ADB_CONNECT_* bits, 0 for none. A bit the library does not
  *           know is ADB_ERR_INVALID_ARG, for the same reason.
+ *   timeout_ms
+ *           how long the whole call may take, in milliseconds; 0 for no
+ *           deadline. See below.
+ *
+ * The deadline. One clock runs from the moment the call is entered to
+ * the moment it returns, over the dial, the CNXN/AUTH exchange and the
+ * TLS handshake alike: it is not a timeout per read, and a peer that
+ * sends a byte now and then does not push it back. If it passes first
+ * the call returns ADB_ERR_TIMEOUT, closes the connection and leaves
+ * no handle. It is a bound on the wait, not a schedule: the call may
+ * return a few milliseconds late, never early.
+ *
+ * Two things it does not bound. Resolving a host name is the system
+ * resolver's blocking call, and the clock is only read again when that
+ * returns; an address given in digits resolves at once. And usb:// has
+ * no deadline at all, since a USB transfer cannot be given one: with
+ * timeout_ms set it is ADB_ERR_INVALID_URI, and nothing is opened.
+ *
+ * A device that waits for its user to confirm the key holds the
+ * handshake open that long, so a deadline there has to leave time for
+ * a person.
+ *
+ * On success the deadline is spent: the handle comes back with no
+ * timeout on it, as from adb_connect(). Reads and writes after that
+ * are bounded by adb_connection_set_io_timeout_ms().
  */
 typedef struct {
     size_t   size;
     uint32_t flags;
+    uint32_t timeout_ms;
 } adb_connect_options_t;
 
-#define ADB_CONNECT_OPTIONS_INIT { sizeof(adb_connect_options_t), 0 }
+#define ADB_CONNECT_OPTIONS_INIT { sizeof(adb_connect_options_t), 0, 0 }
 
 /*
  * Connect over TLS or not at all. The call succeeds only on a
@@ -185,6 +215,7 @@ typedef struct {
  *
  *     adb_connect_options_t options = ADB_CONNECT_OPTIONS_INIT;
  *     options.flags = ADB_CONNECT_REQUIRE_TLS;
+ *     options.timeout_ms = 10000;
  *     adb_status_t st = adb_connect_with_options(
  *         uri, priv_key_pem, pub_key, banner, &options, &conn);
  */
