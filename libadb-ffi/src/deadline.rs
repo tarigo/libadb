@@ -48,8 +48,10 @@ impl Deadline {
     }
 
     pub(crate) fn dial(&self, host: &str, port: u16) -> io::Result<BlockingTcp> {
+        let resolved = (host, port).to_socket_addrs();
+        self.left()?;
         let mut last = None;
-        for addr in (host, port).to_socket_addrs()? {
+        for addr in resolved? {
             match TcpStream::connect_timeout(&addr, self.left()?) {
                 Ok(stream) => {
                     stream.set_nodelay(true)?;
@@ -192,5 +194,29 @@ mod tests {
 
         assert!(!deadline.expired());
         assert_eq!(socket.read_timeout().unwrap(), None);
+    }
+
+    // A NUL in the host fails resolution at once, with no resolver to
+    // wait for, so the only clock in these two is the deadline's.
+    const UNRESOLVABLE: &str = "\0";
+
+    #[test]
+    fn a_resolution_that_fails_past_the_deadline_is_a_timeout() {
+        let deadline = passed();
+
+        let dialled = deadline.dial(UNRESOLVABLE, 5555);
+
+        assert_eq!(dialled.unwrap_err().kind(), ErrorKind::TimedOut);
+        assert!(deadline.expired());
+    }
+
+    #[test]
+    fn a_resolution_that_fails_inside_the_deadline_is_its_own_failure() {
+        let deadline = Deadline::after_ms(60_000).unwrap();
+
+        let dialled = deadline.dial(UNRESOLVABLE, 5555);
+
+        assert_ne!(dialled.unwrap_err().kind(), ErrorKind::TimedOut);
+        assert!(!deadline.expired());
     }
 }
