@@ -41,6 +41,7 @@ impl Deadline {
     }
 
     pub(crate) fn lift(&self, socket: &TcpStream) -> io::Result<()> {
+        self.left()?;
         self.armed.store(false, Ordering::SeqCst);
         socket.set_read_timeout(None)?;
         socket.set_write_timeout(None)
@@ -149,5 +150,47 @@ impl Splittable for DeadlineTcp {
             Self::new(read, self.deadline.clone()),
             Self::new(write, self.deadline),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::thread;
+
+    fn passed() -> Arc<Deadline> {
+        let deadline = Deadline::after_ms(1).unwrap();
+        thread::sleep(Duration::from_millis(5));
+        deadline
+    }
+
+    #[test]
+    fn a_deadline_that_passed_is_not_lifted() {
+        // The last read can land just inside the deadline and the work
+        // after it just outside: no handle may come of that.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let deadline = passed();
+
+        let lifted = deadline.lift(&socket);
+
+        assert_eq!(lifted.unwrap_err().kind(), ErrorKind::TimedOut);
+        assert!(deadline.expired());
+    }
+
+    #[test]
+    fn a_deadline_with_time_left_is_lifted() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        let deadline = Deadline::after_ms(60_000).unwrap();
+
+        deadline.lift(&socket).unwrap();
+
+        assert!(!deadline.expired());
+        assert_eq!(socket.read_timeout().unwrap(), None);
     }
 }
