@@ -33,6 +33,9 @@
 //! from [`adb_connect`] with TLS 1.3, presenting the caller's key in a
 //! certificate; without it such a device is [`AdbStatus::TlsRequired`].
 //! [`adb_connect_with_authenticator`] stays in the clear either way.
+//! [`adb_connect`] serves a device that never asks for TLS in the
+//! clear; [`adb_connect_with_options`] with [`ADB_CONNECT_REQUIRE_TLS`]
+//! refuses one.
 //!
 //! `pairing` (implies `tls`) adds `adb_pair`, the `adb pair` exchange
 //! against the device's pairing dialog: the one way to put a key on a
@@ -63,6 +66,7 @@ mod error;
 mod feature;
 mod incoming;
 mod keys;
+mod options;
 #[cfg(feature = "pairing")]
 mod pairing;
 mod reverse;
@@ -73,9 +77,9 @@ mod transport;
 pub use auth::{adb_authenticator_t, AdbSignFn};
 pub use channel::{adb_close_channel, adb_open_channel, adb_read_channel, adb_write_channel};
 pub use connection::{
-    adb_connect, adb_connect_with_authenticator, adb_connection_delayed_ack,
-    adb_connection_device_banner, adb_connection_free, adb_connection_max_payload,
-    adb_connection_set_io_timeout_ms, adb_connection_t,
+    adb_connect, adb_connect_with_authenticator, adb_connect_with_options,
+    adb_connection_delayed_ack, adb_connection_device_banner, adb_connection_free,
+    adb_connection_max_payload, adb_connection_set_io_timeout_ms, adb_connection_t,
 };
 pub use error::{adb_last_error, AdbStatus};
 pub use feature::{adb_connection_features, adb_connection_has_feature, adb_feature_name};
@@ -83,6 +87,7 @@ pub use incoming::{adb_accept_channel, adb_incoming_accept, adb_incoming_reject}
 pub use keys::{
     adb_key_free, adb_key_load_or_generate, adb_key_private_key_pem, adb_key_public_key, adb_key_t,
 };
+pub use options::{adb_connect_options_t, ADB_CONNECT_REQUIRE_TLS};
 #[cfg(feature = "pairing")]
 pub use pairing::adb_pair;
 pub use reverse::{

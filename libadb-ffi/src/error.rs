@@ -7,7 +7,7 @@ use libadb::base::error::{Error, ProtocolError, ReverseError};
 #[cfg(feature = "pairing")]
 use libadb::pairing::PairingError;
 
-use crate::transport::FfiConnectError;
+use crate::transport::{FfiConnectError, OpenError};
 
 /// Status code returned by most FFI entry points.
 #[repr(i32)]
@@ -63,6 +63,11 @@ pub enum AdbStatus {
     /// already arrived. A read timeout never leads here. Open a new
     /// connection.
     Disconnected = 13,
+    /// `adb_connect_with_options` under `ADB_CONNECT_REQUIRE_TLS`: the
+    /// device answered the handshake in the clear, with CNXN or AUTH,
+    /// where the call waits for `STLS`. Nothing was signed for it and
+    /// no key was sent.
+    TlsNotOffered = 14,
     /// A failure no other status describes, such as a key no
     /// certificate can be built for.
     Internal = 255,
@@ -111,7 +116,6 @@ pub(crate) fn fail_internal(msg: impl core::fmt::Display) -> AdbStatus {
     AdbStatus::Internal
 }
 
-#[cfg(feature = "pairing")]
 pub(crate) fn fail_invalid_uri(msg: impl core::fmt::Display) -> AdbStatus {
     set(msg);
     AdbStatus::InvalidUri
@@ -132,6 +136,13 @@ pub(crate) fn fail_pairing(e: PairingError<std::io::Error>) -> AdbStatus {
     status
 }
 
+pub(crate) fn fail_open(e: OpenError) -> AdbStatus {
+    match e {
+        OpenError::Connect(e) => fail_ffi_connect(e),
+        OpenError::TcpOnly(why) => fail_invalid_uri(why),
+    }
+}
+
 pub(crate) fn fail_ffi_connect(e: FfiConnectError) -> AdbStatus {
     let status = match &e {
         FfiConnectError::Uri(_) => AdbStatus::InvalidUri,
@@ -147,6 +158,7 @@ pub(crate) fn fail_error<E: core::fmt::Display>(e: Error<E>) -> AdbStatus {
             set(TLS_REQUIRED);
             return AdbStatus::TlsRequired;
         }
+        Error::Protocol(ProtocolError::TlsNotOffered) => AdbStatus::TlsNotOffered,
         Error::Io(_) | Error::UnexpectedEof => AdbStatus::Io,
         Error::Auth(_) => AdbStatus::Auth,
         Error::Protocol(_) => AdbStatus::Protocol,

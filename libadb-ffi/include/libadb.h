@@ -81,6 +81,11 @@ typedef enum {
      * had already arrived. A read timeout does not end the connection
      * and never leads here. Open a new connection. */
     ADB_ERR_DISCONNECTED    = 13,
+    /* adb_connect_with_options() under ADB_CONNECT_REQUIRE_TLS: the
+     * device answered the handshake in the clear, with CNXN or AUTH,
+     * where the call waits for STLS. Nothing was signed for it and no
+     * key was sent. */
+    ADB_ERR_TLS_NOT_OFFERED = 14,
     ADB_ERR_INTERNAL        = 255
 } adb_status_t;
 
@@ -112,8 +117,9 @@ typedef enum {
  * AUTH instead is served in the clear. On a network you do not trust,
  * an attacker in the middle can therefore take the device's place,
  * inside TLS or, by answering without STLS, outside it. TLS keeps a
- * passive eavesdropper out, but this API has no way to pin the
- * device's certificate or to insist on TLS.
+ * passive eavesdropper out. To insist on TLS, use
+ * adb_connect_with_options() with ADB_CONNECT_REQUIRE_TLS; this API has
+ * no way to pin the device's certificate.
  */
 adb_status_t adb_connect(
     const char        *uri,
@@ -121,6 +127,73 @@ adb_status_t adb_connect(
     const char        *pub_key,
     const char        *banner,
     adb_connection_t **out);
+
+/*
+ * Options for adb_connect_with_options(). Start from
+ * ADB_CONNECT_OPTIONS_INIT and set what the call should do differently.
+ *
+ *   size    sizeof(adb_connect_options_t), which the initializer fills
+ *           in: it tells the library which fields the caller's header
+ *           has. A size the library does not know is
+ *           ADB_ERR_INVALID_ARG, so an option it cannot read is
+ *           refused, never dropped.
+ *   flags   ADB_CONNECT_* bits, 0 for none. A bit the library does not
+ *           know is ADB_ERR_INVALID_ARG, for the same reason.
+ */
+typedef struct {
+    size_t   size;
+    uint32_t flags;
+} adb_connect_options_t;
+
+#define ADB_CONNECT_OPTIONS_INIT { sizeof(adb_connect_options_t), 0 }
+
+/*
+ * Connect over TLS or not at all. The call succeeds only on a
+ * connection that runs inside TLS 1.3: a device that answers the
+ * handshake in the clear, as the legacy port `adb tcpip` opens does, is
+ * ADB_ERR_TLS_NOT_OFFERED.
+ *
+ * The refusal comes before anything is signed. An AUTH token that
+ * arrives in the clear gets no signature and the public key is not
+ * offered, so a peer in the middle that relays a token from a device
+ * gets nothing it could answer that device with. A TLS client
+ * signature covers the session it was made in and cannot be carried
+ * into another.
+ *
+ * What it does not do:
+ *   - The device is still not authenticated. Its certificate is taken
+ *     on trust, so a peer in the middle can take the device's place
+ *     inside TLS. It cannot reach the device as this host that way.
+ *   - The host's CNXN, banner included, still goes out in the clear:
+ *     the protocol opens with it, and the device asks for TLS only in
+ *     answer.
+ *
+ * A usb:// uri is ADB_ERR_INVALID_URI, and nothing is opened: USB
+ * carries no TLS. In a library built without the `tls` feature the
+ * flag is ADB_ERR_INVALID_ARG, and nothing is dialled.
+ */
+#define ADB_CONNECT_REQUIRE_TLS 0x1u
+
+/*
+ * adb_connect() under `options`; the other arguments are adb_connect()'s.
+ * NULL options, or ADB_CONNECT_OPTIONS_INIT untouched, make this call
+ * adb_connect().
+ *
+ * On any failure *out is NULL: a call that did not succeed leaves no
+ * handle, and what it had opened is closed.
+ *
+ *     adb_connect_options_t options = ADB_CONNECT_OPTIONS_INIT;
+ *     options.flags = ADB_CONNECT_REQUIRE_TLS;
+ *     adb_status_t st = adb_connect_with_options(
+ *         uri, priv_key_pem, pub_key, banner, &options, &conn);
+ */
+adb_status_t adb_connect_with_options(
+    const char                  *uri,
+    const char                  *priv_key_pem,
+    const char                  *pub_key,
+    const char                  *banner,
+    const adb_connect_options_t *options,
+    adb_connection_t           **out);
 
 /*
  * Caller-supplied signing callback for adb_connect_with_authenticator().
@@ -176,9 +249,9 @@ adb_status_t adb_connect_with_authenticator(
     const char                *banner,
     adb_connection_t         **out);
 
-/* Release a handle from adb_connect() or adb_connect_with_authenticator().
- * NULL is a no-op. Any other value, or a handle already freed, is
- * undefined behaviour. */
+/* Release a handle from adb_connect(), adb_connect_with_options() or
+ * adb_connect_with_authenticator(). NULL is a no-op. Any other value,
+ * or a handle already freed, is undefined behaviour. */
 void adb_connection_free(adb_connection_t *conn);
 
 /* ---- host key store -------------------------------------------------
