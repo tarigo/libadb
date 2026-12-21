@@ -67,6 +67,49 @@ where
         };
         handshake.assemble(cnxn)
     }
+
+    /// Connect over TLS or not at all.
+    ///
+    /// As [`connect_tls`](Self::connect_tls), except that a device
+    /// which answers the handshake in the clear is refused where
+    /// `connect_tls` would serve it. The refusal comes before anything
+    /// is signed: a token that arrives in the clear gets no signature,
+    /// and the public key is not offered. That matters against a peer
+    /// in the middle, since a signature over a token it relayed from a
+    /// device would let it in there under this host's key; a TLS client
+    /// signature covers the session it was made in and cannot be
+    /// carried into another.
+    ///
+    /// The host's CNXN, banner included, still goes out in the clear:
+    /// the protocol opens with it, and the device asks for TLS only in
+    /// answer. Nor does this authenticate the device: that is up to the
+    /// verifier in `tls`, and [`TlsClientConfig::adb`] takes any
+    /// certificate.
+    ///
+    /// # Errors
+    ///
+    /// Those of `connect_tls`, and [`ProtocolError::TlsNotOffered`] for
+    /// a device that answers CNXN or AUTH instead of `STLS`, as the
+    /// legacy `adb tcpip` port and USB do.
+    pub async fn connect_tls_only<A: Authenticator>(
+        transport: T,
+        auth: A,
+        banner: HostBanner<'_>,
+        config: ConnectionConfig,
+        tls: &TlsClientConfig,
+    ) -> Result<Self, Error<<T as ErrorType>::Error>> {
+        let mut handshake = Handshake::new(transport, auth, banner, config);
+        let first = handshake.hello().await?;
+        if first.command != Command::StartTls {
+            log::debug!(
+                "device answered {:?} where STLS was required",
+                first.command
+            );
+            return Err(ProtocolError::TlsNotOffered.into());
+        }
+        let cnxn = handshake.upgrade(first, tls).await?;
+        handshake.assemble(cnxn)
+    }
 }
 
 impl<T, A> Handshake<T, A>

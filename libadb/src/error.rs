@@ -175,6 +175,16 @@ pub enum ProtocolError {
     /// with the `STLS` is caught here; plaintext sent later reaches the
     /// session and fails the handshake as a broken record.
     DataAfterStls,
+    /// The device answered the handshake in the clear, with CNXN or
+    /// AUTH, where a connection that runs over TLS or not at all waits
+    /// for `STLS`.
+    ///
+    /// The legacy port `adb tcpip` opens answers this way, and so does
+    /// USB; so would a peer in the middle that wants the exchange kept
+    /// in the clear. Nothing was signed for it and no key was sent.
+    ///
+    /// Returned by `Connection::connect_tls_only`.
+    TlsNotOffered,
 }
 
 /// Why the host did not get past authentication: the device refused it
@@ -232,6 +242,9 @@ impl fmt::Display for ProtocolError {
             Self::DataAfterStls => {
                 f.write_str("device sent more in the clear after STLS, where only TLS may follow")
             }
+            Self::TlsNotOffered => f.write_str(
+                "device answered in the clear, without the STLS a TLS-only connection waits for",
+            ),
             Self::UnexpectedCommand(c) => f.write_fmt(format_args!("unexpected command {:?}", c)),
             Self::ShortReadyPayload => {
                 f.write_str("delayed-ack READY payload shorter than 4 bytes")
