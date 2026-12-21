@@ -4,6 +4,7 @@ use libadb::transport::any::{self, ConnectError};
 use libadb::transport::common::Transport;
 use libadb::transport::runtime::Inline;
 use libadb::transport::tcp::BlockingTcp;
+use libadb::transport::uri::{self, Uri};
 use libadb::transport::UsbBackend;
 
 #[cfg(feature = "nusb")]
@@ -37,8 +38,27 @@ fn tcp(plain: BlockingTcp) -> FfiTcp {
     }
 }
 
-pub(crate) fn connect(uri: &str) -> Result<(FfiTransport, Option<BlockingTcp>), FfiConnectError> {
-    match crate::block_on::block_on(any::connect::<Inline, Backend>(uri))? {
+pub(crate) struct TcpOnly {
+    pub(crate) why: &'static str,
+}
+
+pub(crate) enum OpenError {
+    Connect(FfiConnectError),
+    TcpOnly(&'static str),
+}
+
+pub(crate) fn connect(
+    uri: &str,
+    tcp_only: Option<&TcpOnly>,
+) -> Result<(FfiTransport, Option<BlockingTcp>), OpenError> {
+    if let Some(only) = tcp_only {
+        if matches!(uri::parse(uri), Ok(Uri::Usb(_))) {
+            return Err(OpenError::TcpOnly(only.why));
+        }
+    }
+    let opened =
+        crate::block_on::block_on(any::connect::<Inline, Backend>(uri)).map_err(OpenError::Connect);
+    match opened? {
         Transport::Tcp(plain) => {
             let socket = plain.clone();
             Ok((Transport::Tcp(tcp(plain)), Some(socket)))

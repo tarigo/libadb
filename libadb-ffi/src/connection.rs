@@ -12,8 +12,9 @@ use libadb::Splittable;
 use crate::auth::{self, adb_authenticator_t};
 use crate::block_on;
 use crate::error::{self, AdbStatus};
+use crate::options::{adb_connect_options_t, ConnectOptions};
 use crate::slice::copy_out;
-use crate::transport::{self, FfiTransport};
+use crate::transport::{self, FfiTransport, TcpOnly};
 
 pub(crate) type FfiReadHalf = <FfiTransport as Splittable>::ReadHalf;
 pub(crate) type FfiWriteHalf = <FfiTransport as Splittable>::WriteHalf;
@@ -71,6 +72,66 @@ pub unsafe extern "C" fn adb_connect(
     out: *mut *mut adb_connection_t,
 ) -> AdbStatus {
     error::clear_last_error();
+    // SAFETY: the arguments are what `# Safety` promises of them.
+    unsafe {
+        connect_keyed(
+            uri,
+            priv_key_pem,
+            pub_key,
+            banner,
+            ConnectOptions::default(),
+            out,
+        )
+    }
+}
+
+/// [`adb_connect`] under `options`: with
+/// [`ADB_CONNECT_REQUIRE_TLS`](crate::ADB_CONNECT_REQUIRE_TLS), a
+/// connection that runs over TLS or fails with
+/// [`AdbStatus::TlsNotOffered`]. NULL options make it `adb_connect`.
+///
+/// On failure `*out` is NULL. See `libadb.h`.
+///
+/// # Safety
+/// As for [`adb_connect`]. `options` must be NULL or point to an
+/// [`adb_connect_options_t`] readable for as many bytes as its `size`
+/// field says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn adb_connect_with_options(
+    uri: *const c_char,
+    priv_key_pem: *const c_char,
+    pub_key: *const c_char,
+    banner: *const c_char,
+    options: *const adb_connect_options_t,
+    out: *mut *mut adb_connection_t,
+) -> AdbStatus {
+    error::clear_last_error();
+    if out.is_null() {
+        return error::fail_invalid_arg("null pointer");
+    }
+    // SAFETY: non-null, and writable per `# Safety`.
+    unsafe { *out = core::ptr::null_mut() };
+    // SAFETY: NULL or readable as its `size` says, per `# Safety`.
+    let options = match unsafe { ConnectOptions::from_ffi(options) } {
+        Ok(o) => o,
+        Err(e) => return error::fail_invalid_arg(e),
+    };
+    // SAFETY: the arguments are what `# Safety` promises of them.
+    unsafe { connect_keyed(uri, priv_key_pem, pub_key, banner, options, out) }
+}
+
+/// # Safety
+/// `uri`, `priv_key_pem`, `pub_key` and `banner` must be NULL or valid
+/// null-terminated C strings. `out` must be NULL or point to a writable
+/// `adb_connection_t*`.
+unsafe fn connect_keyed(
+    uri: *const c_char,
+    priv_key_pem: *const c_char,
+    pub_key: *const c_char,
+    banner: *const c_char,
+    options: ConnectOptions,
+    out: *mut *mut adb_connection_t,
+) -> AdbStatus {
     if uri.is_null()
         || priv_key_pem.is_null()
         || pub_key.is_null()
@@ -100,13 +161,30 @@ pub unsafe extern "C" fn adb_connect(
     let pub_key_bytes = pub_key.to_bytes();
     let banner_bytes = banner.to_bytes();
 
+    if let Err(status) = refuse_unmet(options) {
+        return status;
+    }
+
     let auth = match auth::FfiAuthenticator::from_pkcs8_pem(priv_pem, pub_key_bytes) {
         Ok(a) => a,
         Err(e) => return error::fail_auth(e),
     };
 
     // SAFETY: `out` is non-null and writable, per `# Safety`.
-    unsafe { handshake(uri, out, |t| connect_with_key(t, auth, banner_bytes)) }
+    unsafe {
+        handshake(uri, options.tcp_only(), out, |t| {
+            connect_with_key(t, auth, banner_bytes, options)
+        })
+    }
+}
+
+fn refuse_unmet(options: ConnectOptions) -> Result<(), AdbStatus> {
+    if options.require_tls && cfg!(not(feature = "tls")) {
+        return Err(error::fail_invalid_arg(
+            "ADB_CONNECT_REQUIRE_TLS needs libadb-ffi built with the `tls` feature",
+        ));
+    }
+    Ok(())
 }
 
 /// Like [`adb_connect`], but uses a caller-supplied [`adb_authenticator_t`]
@@ -149,7 +227,7 @@ pub unsafe extern "C" fn adb_connect_with_authenticator(
     };
 
     // SAFETY: `out` is non-null and writable, per `# Safety`.
-    unsafe { handshake(uri, out, |t| connect_plain(t, auth, banner_bytes)) }
+    unsafe { handshake(uri, None, out, |t| connect_plain(t, auth, banner_bytes)) }
 }
 
 /// Open `uri`, run `connect` on it and box the split result in a handle.
@@ -158,12 +236,13 @@ pub unsafe extern "C" fn adb_connect_with_authenticator(
 /// `out` must point to a writable `adb_connection_t*`.
 unsafe fn handshake(
     uri: &str,
+    tcp_only: Option<TcpOnly>,
     out: *mut *mut adb_connection_t,
     connect: impl FnOnce(FfiTransport) -> Result<Connection<FfiTransport>, AdbStatus>,
 ) -> AdbStatus {
-    let (t, tcp_socket) = match transport::connect(uri) {
+    let (t, tcp_socket) = match transport::connect(uri, tcp_only.as_ref()) {
         Ok(opened) => opened,
-        Err(e) => return error::fail_ffi_connect(e),
+        Err(e) => return error::fail_open(e),
     };
 
     let conn = match connect(t) {
@@ -206,21 +285,20 @@ fn connect_with_key(
     t: FfiTransport,
     auth: auth::FfiAuthenticator,
     banner: &[u8],
+    options: ConnectOptions,
 ) -> Result<Connection<FfiTransport>, AdbStatus> {
-    match t {
-        FfiTransport::Tcp(_) => {
-            let tls = auth.tls_config().map_err(error::fail_internal)?;
-            block_on::block_on(Connection::connect_tls(
-                t,
-                auth,
-                HostBanner::Raw(banner),
-                ConnectionConfig::new(),
-                &tls,
-            ))
-            .map_err(error::fail_error)
-        }
-        FfiTransport::Usb(_) => connect_plain(t, auth, banner),
+    if !options.require_tls && matches!(t, FfiTransport::Usb(_)) {
+        return connect_plain(t, auth, banner);
     }
+    let tls = auth.tls_config().map_err(error::fail_internal)?;
+    let banner = HostBanner::Raw(banner);
+    let config = ConnectionConfig::new();
+    if options.require_tls {
+        block_on::block_on(Connection::connect_tls_only(t, auth, banner, config, &tls))
+    } else {
+        block_on::block_on(Connection::connect_tls(t, auth, banner, config, &tls))
+    }
+    .map_err(error::fail_error)
 }
 
 #[cfg(not(feature = "tls"))]
@@ -228,6 +306,7 @@ fn connect_with_key(
     t: FfiTransport,
     auth: auth::FfiAuthenticator,
     banner: &[u8],
+    _options: ConnectOptions,
 ) -> Result<Connection<FfiTransport>, AdbStatus> {
     connect_plain(t, auth, banner)
 }
@@ -267,8 +346,8 @@ pub unsafe extern "C" fn adb_connection_set_io_timeout_ms(
     AdbStatus::Ok
 }
 
-/// Release a handle from [`adb_connect`] or
-/// [`adb_connect_with_authenticator`]. NULL is a no-op.
+/// Release a handle from [`adb_connect`], [`adb_connect_with_options`]
+/// or [`adb_connect_with_authenticator`]. NULL is a no-op.
 ///
 /// # Safety
 /// `conn` must be NULL or a handle returned by one of those calls that
