@@ -157,7 +157,9 @@ adb_status_t adb_connect(
  *
  * Two things it does not bound. Resolving a host name is the system
  * resolver's blocking call, and the clock is only read again when that
- * returns; an address given in digits resolves at once. And usb:// has
+ * returns: past the deadline by then, the call is ADB_ERR_TIMEOUT
+ * whether the name resolved or not. An address given in digits
+ * resolves at once. And usb:// has
  * no deadline at all, since a USB transfer cannot be given one: with
  * timeout_ms set it is ADB_ERR_INVALID_URI, and nothing is opened.
  *
