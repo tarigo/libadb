@@ -79,8 +79,8 @@ const TLS_REQUIRED: &str = "device requires TLS (Android 11+ wireless debugging)
     or switch the device to plain TCP with `adb tcpip 5555`";
 #[cfg(feature = "tls")]
 const TLS_REQUIRED: &str = "device requires TLS (Android 11+ wireless debugging), \
-    which only adb_connect with the private key can start: \
-    adb_connect_with_authenticator stays in the clear";
+    which only adb_connect and adb_connect_with_options can start, \
+    with the private key: adb_connect_with_authenticator stays in the clear";
 
 std::thread_local! {
     static LAST_ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };

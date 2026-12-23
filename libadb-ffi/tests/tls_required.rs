@@ -51,7 +51,9 @@ fn a_callback_authenticator_meets_stls_with_tls_required() {
     #[cfg(not(feature = "tls"))]
     assert!(message.contains("`tls` feature"), "{message}");
     #[cfg(feature = "tls")]
-    assert!(message.contains("adb_connect"), "{message}");
+    for call in ["adb_connect ", "adb_connect_with_options"] {
+        assert!(message.contains(call), "{message}");
+    }
 
     device.join().unwrap();
 }
