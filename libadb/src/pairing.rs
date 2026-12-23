@@ -19,8 +19,9 @@
 //!    label `adb-label\0`. Binding the password to the session is what
 //!    stops the exchange being replayed elsewhere.
 //! 3. One SPAKE2 message each way, 32 bytes apiece.
-//! 4. One encrypted `PeerInfo` each way: the host sends its public key,
-//!    the device answers with its GUID.
+//! 4. One encrypted `PeerInfo` each way, neither side waiting for the
+//!    other's: the host sends its public key, the device its GUID.
+//!    Nothing after that says whether the device stored the key.
 //!
 //! A wrong code shows up only at step four, as a message that will not
 //! authenticate.
