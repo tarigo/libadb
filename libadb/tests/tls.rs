@@ -1546,7 +1546,6 @@ async fn failed_tls_only_connect(addr: SocketAddr) -> Error<TlsError<std::io::Er
     let tls = client_config();
     let connect = Connection::connect_tls_only(
         transport,
-        test_auth(),
         HostBanner::Features(&[]),
         ConnectionConfig::new(),
         &tls,
@@ -1565,7 +1564,6 @@ async fn a_device_that_demands_tls_ends_up_connected_under_tls_only() {
     let tls = client_config();
     let connect = Connection::connect_tls_only(
         transport,
-        test_auth(),
         HostBanner::Features(&[]),
         ConnectionConfig::new(),
         &tls,

@@ -84,7 +84,8 @@ where
     ///
     /// A token that arrives inside TLS is refused the same way: the
     /// session may end at that very peer. No AOSP device sends one
-    /// there. `connect_tls` does sign it.
+    /// there. `connect_tls` does sign it. This call could not: it takes
+    /// no authenticator, only the key inside the certificate in `tls`.
     ///
     /// The host's CNXN, banner included, still goes out in the clear:
     /// the protocol opens with it, and the device asks for TLS only in
@@ -98,14 +99,13 @@ where
     /// a device that answers CNXN or AUTH instead of `STLS`, as the
     /// legacy `adb tcpip` port and USB do. AUTH inside TLS is
     /// [`ProtocolError::UnexpectedCommand`].
-    pub async fn connect_tls_only<A: Authenticator>(
+    pub async fn connect_tls_only(
         transport: T,
-        auth: A,
         banner: HostBanner<'_>,
         config: ConnectionConfig,
         tls: &TlsClientConfig,
     ) -> Result<Self, Error<<T as ErrorType>::Error>> {
-        let mut handshake = Handshake::new(transport, auth, banner, config);
+        let mut handshake = Handshake::new(transport, (), banner, config);
         let first = handshake.hello().await?;
         if first.command != Command::StartTls {
             log::debug!(
@@ -125,7 +125,6 @@ where
 impl<T, A> Handshake<T, A>
 where
     T: StartTls,
-    A: Authenticator,
 {
     async fn upgrade(
         &mut self,
@@ -152,25 +151,6 @@ where
         self.recv().await.map_err(|e| self.classify_before_cnxn(e))
     }
 
-    async fn settle(&mut self, pkt: Packet) -> Result<Packet, Error<<T as ErrorType>::Error>> {
-        match (pkt.command, AuthKind::try_from(pkt.arg0)) {
-            (Command::Connect, _) => Ok(pkt),
-            (Command::Auth, Ok(AuthKind::Token)) => {
-                let verdict = self
-                    .do_auth(pkt.data)
-                    .await
-                    .map_err(|e| self.classify_before_cnxn(e))?;
-                match verdict {
-                    Verdict::Connected(cnxn) => Ok(cnxn),
-                    Verdict::StartTls(_) => {
-                        Err(ProtocolError::UnexpectedCommand(Command::StartTls).into())
-                    }
-                }
-            }
-            (other, _) => Err(ProtocolError::UnexpectedCommand(other).into()),
-        }
-    }
-
     fn classify_tls_error(error: <T as ErrorType>::Error) -> Error<<T as ErrorType>::Error> {
         if T::is_key_rejected(&error) {
             log::debug!("device closed the TLS session over our key: {error:?}");
@@ -191,6 +171,31 @@ where
             }
             Error::Io(e) => Self::classify_tls_error(e),
             other => other,
+        }
+    }
+}
+
+impl<T, A> Handshake<T, A>
+where
+    T: StartTls,
+    A: Authenticator,
+{
+    async fn settle(&mut self, pkt: Packet) -> Result<Packet, Error<<T as ErrorType>::Error>> {
+        match (pkt.command, AuthKind::try_from(pkt.arg0)) {
+            (Command::Connect, _) => Ok(pkt),
+            (Command::Auth, Ok(AuthKind::Token)) => {
+                let verdict = self
+                    .do_auth(pkt.data)
+                    .await
+                    .map_err(|e| self.classify_before_cnxn(e))?;
+                match verdict {
+                    Verdict::Connected(cnxn) => Ok(cnxn),
+                    Verdict::StartTls(_) => {
+                        Err(ProtocolError::UnexpectedCommand(Command::StartTls).into())
+                    }
+                }
+            }
+            (other, _) => Err(ProtocolError::UnexpectedCommand(other).into()),
         }
     }
 }
