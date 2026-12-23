@@ -62,6 +62,8 @@ fn options(timeout: Duration) -> adb::adb_pair_options_t {
 
 fn pair(addr: &str, options: Option<adb::adb_pair_options_t>) -> Paired {
     let uri = CString::new(format!("tcp://{addr}")).unwrap();
+    // Generated before the clock starts, or `took` would count it.
+    let host = &*HOST;
     within("the pairing", move || {
         let code = CString::new(CODE).unwrap();
         let mut guid = vec![0u8; 64];
@@ -70,8 +72,8 @@ fn pair(addr: &str, options: Option<adb::adb_pair_options_t>) -> Paired {
         let status = unsafe {
             adb::adb_pair_with_options(
                 uri.as_ptr(),
-                HOST.pem.as_ptr(),
-                HOST.public.as_ptr(),
+                host.pem.as_ptr(),
+                host.public.as_ptr(),
                 code.as_ptr(),
                 options.as_ref().map_or(ptr::null(), ptr::from_ref),
                 guid.as_mut_ptr(),
