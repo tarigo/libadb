@@ -318,7 +318,9 @@ transport so callers see a fully blocking API. The header lives at
   put the key on a device that has never seen it, through its pairing
   dialog
 - connection options (`adb_connect_with_options`) —
-  `ADB_CONNECT_REQUIRE_TLS` for a connection over TLS or none
+  `ADB_CONNECT_REQUIRE_TLS` for a connection over TLS or none, and
+  `timeout_ms` for one deadline over the dial and the whole handshake;
+  `adb_pair_with_options` gives the pairing the same deadline
 - channel open/read/write/close
 - `shell_v2` session with framing, stdin, PTY resize
 - structured feature queries (`adb_connection_has_feature`,
