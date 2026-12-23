@@ -247,6 +247,9 @@ fn create(path: &Path, private: bool) -> io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(mode_for(private));
     }
+    // No mode to set: the file takes its access list from the directory.
+    #[cfg(not(unix))]
+    let _ = private;
 
     let file = options.open(path)?;
 
