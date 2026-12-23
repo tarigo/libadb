@@ -45,10 +45,14 @@ impl Deadline {
     fn left(&self) -> io::Result<Duration> {
         let left = self.at.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            self.expired.store(true, Ordering::SeqCst);
-            return Err(io::Error::new(ErrorKind::TimedOut, "deadline passed"));
+            return Err(self.expire());
         }
         Ok(left)
+    }
+
+    fn expire(&self) -> io::Error {
+        self.expired.store(true, Ordering::SeqCst);
+        io::Error::new(ErrorKind::TimedOut, "deadline passed")
     }
 
     pub(crate) fn lift(&self, socket: &TcpStream) -> io::Result<()> {
@@ -77,6 +81,8 @@ impl Deadline {
             let share = (left / still).max(LEAST_SHARE).min(left);
             match connect(addr, share) {
                 Ok(stream) => return Ok(stream),
+                // Windows can end this wait a little early.
+                Err(e) if share == left && ran_out(&e) => return Err(self.expire()),
                 Err(e) => last = Some(e),
             }
         }
@@ -103,6 +109,12 @@ impl Deadline {
             }
         }
     }
+}
+
+/// Whether `connect_timeout` ran into the limit it was given. A system
+/// that gave up on the connection says `TimedOut` too, with a code.
+fn ran_out(e: &io::Error) -> bool {
+    e.kind() == ErrorKind::TimedOut && e.raw_os_error().is_none()
 }
 
 fn wait(socket: &TcpStream, ready: PollFlags, limit: Duration) -> io::Result<()> {
@@ -440,6 +452,35 @@ mod tests {
 
         assert_eq!(limits, [2, 2, 3]);
     }
+
+    #[test]
+    fn a_wait_for_the_last_address_that_ends_early_is_the_deadline() {
+        // On Windows `connect_timeout` waits once and can come back a
+        // few milliseconds short.
+        let deadline = after(Duration::from_secs(60));
+
+        let reached = deadline.dial_each(&addresses(2), |_, _| Err::<(), _>(no_answer()));
+
+        assert_eq!(reached.unwrap_err().kind(), ErrorKind::TimedOut);
+        assert!(deadline.expired());
+    }
+
+    #[test]
+    fn a_connect_the_system_gave_up_on_is_not_the_deadline() {
+        let deadline = after(Duration::from_secs(60));
+
+        let reached = deadline.dial_each(&addresses(1), |_, _| {
+            Err::<(), _>(io::Error::from_raw_os_error(ETIMEDOUT))
+        });
+
+        assert_eq!(reached.unwrap_err().kind(), ErrorKind::TimedOut);
+        assert!(!deadline.expired());
+    }
+
+    #[cfg(unix)]
+    const ETIMEDOUT: i32 = libc::ETIMEDOUT;
+    #[cfg(windows)]
+    const ETIMEDOUT: i32 = 10060;
 
     // A NUL in the host fails resolution at once, with no resolver to
     // wait for, so the only clock in these two is the deadline's.
