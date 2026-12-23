@@ -12,7 +12,6 @@
 //! Not on Windows, though: the OKAY is answered with a reset, and there a
 //! reset takes with it whatever the host has not read yet.
 
-use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -372,15 +371,14 @@ async fn an_opener_given_up_on_is_closed_with_nothing_else_going_on() {
     })
     .await;
     let (reader, writer) = conn.split().unwrap();
-    let _run = rt::spawn(reader.run());
 
-    // Polled once, the OPEN is out. `run` takes the READY in the
-    // meantime, and the opener never looks.
-    {
-        let mut open = pin!(writer.open_channel(b"svc:\0"));
-        assert!(common::poll_once(open.as_mut()).await.is_pending());
-        rt::sleep_ms(SETTLE_MS).await;
-    }
+    // Polled once, the OPEN is out. `run` starts only then, so it is what
+    // takes the READY, and the opener never looks.
+    let mut open = Box::pin(writer.open_channel(b"svc:\0"));
+    assert!(common::poll_once(open.as_mut()).await.is_pending());
+    let _run = rt::spawn(reader.run());
+    rt::sleep_ms(SETTLE_MS).await;
+    drop(open);
 
     rt::within("the CLSE", rt::join(device)).await;
 }
