@@ -163,6 +163,10 @@ adb_status_t adb_connect(
  * no deadline at all, since a USB transfer cannot be given one: with
  * timeout_ms set it is ADB_ERR_INVALID_URI, and nothing is opened.
  *
+ * A name with several addresses has them tried in turn, each for an
+ * equal share of the time left and two seconds at least, so one that
+ * never answers does not keep the call from the next.
+ *
  * A device that waits for its user to confirm the key holds the
  * handshake open that long, so a deadline there has to leave time for
  * a person.
