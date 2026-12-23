@@ -112,12 +112,14 @@ fn connect(uri: &str, timeout: Duration) -> Connected {
 /// Whether the host has hung up on `stream`: everything it still sends
 /// is drained first.
 fn host_hung_up(stream: &mut TcpStream) -> bool {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionReset};
     let mut sink = [0u8; 4096];
     loop {
         match stream.read(&mut sink) {
             Ok(0) => return true,
             Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => return true,
+            // Windows says aborted once a write has met the reset.
+            Err(e) if matches!(e.kind(), ConnectionReset | ConnectionAborted) => return true,
             Err(_) => return false,
         }
     }

@@ -8,8 +8,10 @@
 //! channel or of the connection: an OKAY that finds the device gone
 //! costs a read nothing. Everything else waiting on the connection sees
 //! the end too, and an abandoned write ends the connection as well.
+//!
+//! Not on Windows, though: the OKAY is answered with a reset, and there a
+//! reset takes with it whatever the host has not read yet.
 
-use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -148,12 +150,14 @@ async fn run_delayed_ack_with_no_close() {
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn run_classic_ack_with_a_close() {
     read_after_run(Ack::Classic, Goes::ClosingTheChannel, || SMALL).await;
 }
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn run_classic_ack_with_no_close() {
     read_after_run(Ack::Classic, Goes::Abruptly, || SMALL).await;
 }
@@ -187,24 +191,28 @@ async fn read_through_the_reader(ack: Ack, goes: Goes) {
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn reader_delayed_ack_with_a_close() {
     read_through_the_reader(Ack::Delayed, Goes::ClosingTheChannel).await;
 }
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn reader_delayed_ack_with_no_close() {
     read_through_the_reader(Ack::Delayed, Goes::Abruptly).await;
 }
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn reader_classic_ack_with_a_close() {
     read_through_the_reader(Ack::Classic, Goes::ClosingTheChannel).await;
 }
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn reader_classic_ack_with_no_close() {
     read_through_the_reader(Ack::Classic, Goes::Abruptly).await;
 }
@@ -363,15 +371,14 @@ async fn an_opener_given_up_on_is_closed_with_nothing_else_going_on() {
     })
     .await;
     let (reader, writer) = conn.split().unwrap();
-    let _run = rt::spawn(reader.run());
 
-    // Polled once, the OPEN is out. `run` takes the READY in the
-    // meantime, and the opener never looks.
-    {
-        let mut open = pin!(writer.open_channel(b"svc:\0"));
-        assert!(common::poll_once(open.as_mut()).await.is_pending());
-        rt::sleep_ms(SETTLE_MS).await;
-    }
+    // Polled once, the OPEN is out. `run` starts only then, so it is what
+    // takes the READY, and the opener never looks.
+    let mut open = Box::pin(writer.open_channel(b"svc:\0"));
+    assert!(common::poll_once(open.as_mut()).await.is_pending());
+    let _run = rt::spawn(reader.run());
+    rt::sleep_ms(SETTLE_MS).await;
+    drop(open);
 
     rt::within("the CLSE", rt::join(device)).await;
 }
@@ -427,48 +434,56 @@ async fn a_write_given_up_on_leaves_what_arrived_readable() {
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn connection_delayed_ack_with_a_close() {
     read_through_the_connection!(Ack::Delayed, Goes::ClosingTheChannel, WHOLE);
 }
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn connection_delayed_ack_with_a_close_in_small_reads() {
     read_through_the_connection!(Ack::Delayed, Goes::ClosingTheChannel, SMALL);
 }
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn connection_delayed_ack_with_no_close() {
     read_through_the_connection!(Ack::Delayed, Goes::Abruptly, WHOLE);
 }
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn connection_delayed_ack_with_no_close_in_small_reads() {
     read_through_the_connection!(Ack::Delayed, Goes::Abruptly, SMALL);
 }
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn connection_classic_ack_with_a_close() {
     read_through_the_connection!(Ack::Classic, Goes::ClosingTheChannel, WHOLE);
 }
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn connection_classic_ack_with_a_close_in_small_reads() {
     read_through_the_connection!(Ack::Classic, Goes::ClosingTheChannel, SMALL);
 }
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn connection_classic_ack_with_no_close() {
     read_through_the_connection!(Ack::Classic, Goes::Abruptly, WHOLE);
 }
 }
 
 rt_test! {
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 async fn connection_classic_ack_with_no_close_in_small_reads() {
     read_through_the_connection!(Ack::Classic, Goes::Abruptly, SMALL);
 }

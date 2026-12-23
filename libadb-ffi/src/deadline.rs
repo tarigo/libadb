@@ -236,6 +236,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
     fn what_came_before_a_reset_is_still_read() {
         // macOS refuses to set an option on a socket that was reset.
         let (mut host, mut device) = connected();
