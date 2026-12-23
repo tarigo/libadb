@@ -9,6 +9,12 @@ use embedded_io::ErrorType;
 use embedded_io_async::{Read, Write};
 use libadb::transport::tcp::BlockingTcp;
 use libadb::transport::{ReadCancelSafety, Splittable};
+use rustix::event::{poll, PollFd, PollFlags, Timespec};
+use rustix::io::Errno;
+
+/// The longest single wait: some systems count one in an `i32` of
+/// milliseconds, which `timeout_ms` can exceed.
+const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
 
 pub(crate) struct Deadline {
     at: Instant,
@@ -43,8 +49,7 @@ impl Deadline {
     pub(crate) fn lift(&self, socket: &TcpStream) -> io::Result<()> {
         self.left()?;
         self.armed.store(false, Ordering::SeqCst);
-        socket.set_read_timeout(None)?;
-        socket.set_write_timeout(None)
+        socket.set_nonblocking(false)
     }
 
     pub(crate) fn dial(&self, host: &str, port: u16) -> io::Result<BlockingTcp> {
@@ -66,22 +71,30 @@ impl Deadline {
         }))
     }
 
+    /// Not a socket timeout: macOS starts one over when a signal lands,
+    /// and refuses to set one once the peer has reset the connection.
     fn bound<T>(
         &self,
-        set_timeout: impl Fn(Option<Duration>) -> io::Result<()>,
+        socket: &TcpStream,
+        ready: PollFlags,
         mut call: impl FnMut() -> io::Result<T>,
     ) -> io::Result<T> {
         loop {
-            set_timeout(Some(self.left()?))?;
+            let left = self.left()?;
             match call() {
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut
-                    ) => {}
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => wait(socket, ready, left)?,
                 done => return done,
             }
         }
+    }
+}
+
+fn wait(socket: &TcpStream, ready: PollFlags, limit: Duration) -> io::Result<()> {
+    let limit = Timespec::try_from(limit.min(LONGEST_WAIT)).map_err(io::Error::other)?;
+    match poll(&mut [PollFd::new(socket, ready)], Some(&limit)) {
+        Ok(_) | Err(Errno::INTR) => Ok(()),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -91,8 +104,11 @@ pub(crate) struct DeadlineTcp {
 }
 
 impl DeadlineTcp {
-    pub(crate) fn new(inner: BlockingTcp, deadline: Option<Arc<Deadline>>) -> Self {
-        Self { inner, deadline }
+    pub(crate) fn new(inner: BlockingTcp, deadline: Option<Arc<Deadline>>) -> io::Result<Self> {
+        if deadline.is_some() {
+            inner.get_ref().set_nonblocking(true)?;
+        }
+        Ok(Self { inner, deadline })
     }
 }
 
@@ -112,10 +128,9 @@ impl Read for DeadlineTcp {
             return self.inner.read(buf).await;
         };
         let mut socket = self.inner.get_ref();
-        deadline.bound(
-            |limit| socket.set_read_timeout(limit),
-            || io::Read::read(&mut socket, buf),
-        )
+        deadline.bound(self.inner.get_ref(), PollFlags::IN, || {
+            io::Read::read(&mut socket, buf)
+        })
     }
 }
 
@@ -125,10 +140,9 @@ impl Write for DeadlineTcp {
             return self.inner.write(buf).await;
         };
         let mut socket = self.inner.get_ref();
-        deadline.bound(
-            |limit| socket.set_write_timeout(limit),
-            || io::Write::write(&mut socket, buf),
-        )
+        deadline.bound(self.inner.get_ref(), PollFlags::OUT, || {
+            io::Write::write(&mut socket, buf)
+        })
     }
 
     async fn flush(&mut self) -> io::Result<()> {
@@ -149,8 +163,14 @@ impl Splittable for DeadlineTcp {
     fn split(self) -> io::Result<(Self::ReadHalf, Self::WriteHalf)> {
         let (read, write) = self.inner.split()?;
         Ok((
-            Self::new(read, self.deadline.clone()),
-            Self::new(write, self.deadline),
+            Self {
+                inner: read,
+                deadline: self.deadline.clone(),
+            },
+            Self {
+                inner: write,
+                deadline: self.deadline,
+            },
         ))
     }
 }
@@ -158,8 +178,156 @@ impl Splittable for DeadlineTcp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block_on::block_on;
+    use std::io::Write as _;
     use std::net::TcpListener;
     use std::thread;
+
+    /// The host's socket and the device's end of it.
+    fn connected() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (device, _) = listener.accept().unwrap();
+        (host, device)
+    }
+
+    fn after(limit: Duration) -> Arc<Deadline> {
+        Deadline::after_ms(limit.as_millis() as u32).unwrap()
+    }
+
+    fn under(deadline: &Arc<Deadline>, host: TcpStream) -> DeadlineTcp {
+        DeadlineTcp::new(BlockingTcp::new(host), Some(Arc::clone(deadline))).unwrap()
+    }
+
+    /// Go away with a reset, not a FIN: closing over bytes nobody read
+    /// is what sends one.
+    fn reset(host: &mut TcpStream, device: TcpStream) {
+        host.write_all(b"unread").unwrap();
+        device.peek(&mut [0u8; 1]).unwrap();
+        drop(device);
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    #[test]
+    fn what_came_before_a_reset_is_still_read() {
+        // macOS refuses to set an option on a socket that was reset.
+        let (mut host, mut device) = connected();
+        device.write_all(b"last").unwrap();
+        reset(&mut host, device);
+        let mut tcp = under(&after(Duration::from_secs(60)), host);
+
+        let mut buf = [0u8; 8];
+        let read = block_on(tcp.read(&mut buf));
+
+        assert_eq!(&buf[..read.unwrap()], b"last");
+    }
+
+    #[test]
+    fn a_deadline_is_lifted_off_a_socket_that_was_reset() {
+        let (mut host, device) = connected();
+        reset(&mut host, device);
+
+        after(Duration::from_secs(60)).lift(&host).unwrap();
+    }
+
+    #[test]
+    fn a_connection_the_system_gave_up_on_is_its_own_failure() {
+        // ETIMEDOUT is the kernel's word on the connection, and comes
+        // once: asked again, the socket answers as a closed one.
+        let (host, _device) = connected();
+        let mut answers = [
+            Err(io::Error::new(ErrorKind::TimedOut, "from the kernel")),
+            Ok(0),
+        ]
+        .into_iter();
+
+        let read =
+            after(Duration::from_secs(60)).bound(&host, PollFlags::IN, || answers.next().unwrap());
+
+        assert_eq!(read.unwrap_err().kind(), ErrorKind::TimedOut);
+    }
+
+    #[cfg(unix)]
+    mod under_signals {
+        use super::*;
+        use std::sync::{mpsc, Once};
+
+        /// Nothing else in the test binary touches this one.
+        const SIGNAL: libc::c_int = libc::SIGUSR2;
+
+        extern "C" fn does_nothing(_signal: libc::c_int) {}
+
+        /// As `signal()` installs one on macOS and Linux: with
+        /// `SA_RESTART`, under which macOS starts an interrupted read
+        /// over, socket timeout included.
+        fn install_handler() {
+            static ONCE: Once = Once::new();
+            ONCE.call_once(|| {
+                // SAFETY: zeroed is a valid `sigaction`, and the handler
+                // does nothing, which is async-signal-safe.
+                unsafe {
+                    let mut action: libc::sigaction = core::mem::zeroed();
+                    action.sa_sigaction = does_nothing as extern "C" fn(libc::c_int) as usize;
+                    action.sa_flags = libc::SA_RESTART;
+                    assert_eq!(libc::sigemptyset(&mut action.sa_mask), 0);
+                    assert_eq!(libc::sigaction(SIGNAL, &action, core::ptr::null_mut()), 0);
+                }
+            });
+        }
+
+        /// Run `call` on a thread that is signalled every 50 ms, well
+        /// inside the deadline `call` is under, until it returns.
+        fn signalled<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
+            install_handler();
+            let (tx, rx) = mpsc::channel();
+            let calling = thread::spawn(move || {
+                // SAFETY: `pthread_self` has no preconditions.
+                tx.send(unsafe { libc::pthread_self() }).unwrap();
+                call()
+            });
+            let thread = rx.recv().unwrap();
+            let started = Instant::now();
+            while !calling.is_finished() {
+                assert!(
+                    started.elapsed() < Duration::from_secs(5),
+                    "the signals kept the deadline from ending the call"
+                );
+                // SAFETY: the thread is not joined yet, so its id is valid.
+                unsafe { libc::pthread_kill(thread, SIGNAL) };
+                thread::sleep(Duration::from_millis(50));
+            }
+            calling.join().unwrap()
+        }
+
+        #[test]
+        fn a_signal_on_repeat_does_not_push_a_read_past_the_deadline() {
+            let (host, _device) = connected();
+
+            let read = signalled(move || {
+                let mut tcp = under(&after(Duration::from_millis(300)), host);
+                block_on(tcp.read(&mut [0u8; 8]))
+            });
+
+            assert_eq!(read.unwrap_err().kind(), ErrorKind::TimedOut);
+        }
+
+        #[test]
+        fn a_signal_on_repeat_does_not_push_a_write_past_the_deadline() {
+            let (host, _device) = connected();
+
+            let written = signalled(move || {
+                let mut tcp = under(&after(Duration::from_millis(300)), host);
+                let chunk = [0u8; 64 * 1024];
+                loop {
+                    if let Err(e) = block_on(tcp.write(&chunk)) {
+                        break e;
+                    }
+                }
+            });
+
+            assert_eq!(written.kind(), ErrorKind::TimedOut);
+        }
+    }
 
     fn passed() -> Arc<Deadline> {
         let deadline = Deadline::after_ms(1).unwrap();
@@ -183,17 +351,36 @@ mod tests {
 
     #[test]
     fn a_deadline_with_time_left_is_lifted() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        socket
-            .set_read_timeout(Some(Duration::from_secs(1)))
-            .unwrap();
-        let deadline = Deadline::after_ms(60_000).unwrap();
+        let (host, _device) = connected();
+        let deadline = after(Duration::from_secs(60));
+        let mut tcp = under(&deadline, host);
 
-        deadline.lift(&socket).unwrap();
+        deadline.lift(tcp.inner.get_ref()).unwrap();
 
         assert!(!deadline.expired());
-        assert_eq!(socket.read_timeout().unwrap(), None);
+        // The socket waits again: this read ends at a timeout of its
+        // own, and would end at once on one left non-blocking.
+        let timeout = Duration::from_millis(100);
+        let socket = tcp.inner.get_ref();
+        socket.set_read_timeout(Some(timeout)).unwrap();
+        let started = Instant::now();
+        block_on(tcp.read(&mut [0u8; 8])).unwrap_err();
+        assert!(started.elapsed() >= timeout, "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn bytes_that_are_waiting_do_not_carry_a_read_past_the_deadline() {
+        // A peer that never stops sending would hold the call for good.
+        let (host, mut device) = connected();
+        device.write_all(b"more").unwrap();
+        host.peek(&mut [0u8; 1]).unwrap();
+        let deadline = passed();
+        let mut tcp = under(&deadline, host);
+
+        let read = block_on(tcp.read(&mut [0u8; 8]));
+
+        assert_eq!(read.unwrap_err().kind(), ErrorKind::TimedOut);
+        assert!(deadline.expired());
     }
 
     // A NUL in the host fails resolution at once, with no resolver to
