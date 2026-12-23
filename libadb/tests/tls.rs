@@ -288,9 +288,14 @@ fn spawn_device_that_waits_for_the_end() -> (SocketAddr, JoinHandle<bool>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
 
+    // A host that closes over an unread ticket sends a reset, and Windows
+    // then drops the `close_notify` that came before it.
+    let mut config = (*device_config(KeyPolicy::Accept)).clone();
+    config.send_tls13_tickets = 0;
+
     let handle = std::thread::spawn(move || {
         let socket = tls_device::accept(&listener);
-        let conn = ServerConnection::new(device_config(KeyPolicy::Accept)).unwrap();
+        let conn = ServerConnection::new(Arc::new(config)).unwrap();
         let mut tls = StreamOwned::new(conn, socket);
         let mut buf = [0u8; 256];
         loop {
