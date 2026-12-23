@@ -146,6 +146,35 @@ jobs:
           key: test-ffi-${{ matrix.features }}
       - run: just test-ffi-one "${{ matrix.features }}"
 
+  # Sockets differ on Windows: a timeout belongs to the handle it was set
+  # on, and the deadlines wait in WSAPoll. nusb needs no library there.
+  # The core runs `--tests` alone, as two of its examples need a Unix
+  # terminal to build.
+  test_windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { recipe: test-one, features: "tokio,pairing,host-keys", args: --tests }
+          - { recipe: test-one, features: "smol,tls,host-keys", args: --tests }
+          - { recipe: test-ffi-one, features: "" }
+          - { recipe: test-ffi-one, features: "pairing,usb" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Not the features: rust-cache refuses a comma in a key.
+          key: windows-${{ strategy.job-index }}
+      # Hard to rerun without a Windows machine: show every failure at once.
+      - run: just ${{ matrix.recipe }} "${{ matrix.features }}" --no-fail-fast ${{ matrix.args }}
+
   # Line coverage over the feature set the CI tests exercise. This job
   # only measures — it builds and runs PR-controlled code, so it stays
   # read-only; publication lives in coverage_badge below, which gets the

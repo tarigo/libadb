@@ -63,11 +63,11 @@ clippy-one features:
 clippy-ffi-one features="":
     cargo clippy -p libadb-ffi --no-default-features --features "{{features}}" --all-targets -- -D warnings
 
-test-one features:
-    cargo test -p libadb --no-default-features --features "{{features}}"
+test-one features *args:
+    cargo test -p libadb --no-default-features --features "{{features}}" {{args}}
 
-test-ffi-one features="":
-    cargo test -p libadb-ffi --no-default-features --features "{{features}}"
+test-ffi-one features="" *args:
+    cargo test -p libadb-ffi --no-default-features --features "{{features}}" {{args}}
 
 # Line coverage of the workspace tests, as a terminal table. Needs
 # cargo-llvm-cov (and the llvm-tools-preview rustup component).
