@@ -97,7 +97,6 @@ pub(super) struct Handshake<T, A> {
 impl<T, A> Handshake<T, A>
 where
     T: Read + Write,
-    A: Authenticator,
 {
     pub(super) fn new(
         transport: T,
@@ -127,6 +126,52 @@ where
         self.recv().await
     }
 
+    pub(super) fn assemble(
+        self,
+        cnxn: Packet,
+    ) -> Result<Connection<T>, Error<<T as ErrorType>::Error>> {
+        let negotiated = Negotiated::new(self.delayed_ack, cnxn, self.config)?;
+        Ok(Connection {
+            transport: self.transport,
+            table: ChannelTable::new(negotiated.config.max_channels(), negotiated.rx_policy()),
+            negotiated,
+            incoming: IncomingQueue::default(),
+            recv_buf: self.recv_buf,
+            desync: self.desync,
+        })
+    }
+
+    pub(super) async fn send(
+        &mut self,
+        pkt: &Packet,
+    ) -> Result<(), Error<<T as ErrorType>::Error>> {
+        send_pkt(&mut self.transport, &self.desync, pkt, Checksum::Compute).await
+    }
+
+    pub(super) async fn recv(&mut self) -> Result<Packet, Error<<T as ErrorType>::Error>> {
+        loop {
+            let pkt = recv_pkt(
+                &mut self.transport,
+                &mut self.recv_buf,
+                self.config.max_payload(),
+            )
+            .await?;
+            match pkt.command {
+                Command::Connect | Command::Auth | Command::StartTls => return Ok(pkt),
+                Command::Close | Command::Ready | Command::Write | Command::Open => {
+                    log::debug!("dropping stale {:?} during handshake", pkt.command);
+                }
+                other => return Err(ProtocolError::UnexpectedCommand(other).into()),
+            }
+        }
+    }
+}
+
+impl<T, A> Handshake<T, A>
+where
+    T: Read + Write,
+    A: Authenticator,
+{
     pub(super) async fn open(&mut self) -> Result<Verdict, Error<<T as ErrorType>::Error>> {
         let pkt = match Verdict::of(self.hello().await?) {
             Ok(verdict) => return Ok(verdict),
@@ -172,46 +217,6 @@ where
         match Verdict::of(self.recv().await?) {
             Ok(verdict) => Ok(verdict),
             Err(_) => Err(AuthError::Rejected.into()),
-        }
-    }
-
-    pub(super) fn assemble(
-        self,
-        cnxn: Packet,
-    ) -> Result<Connection<T>, Error<<T as ErrorType>::Error>> {
-        let negotiated = Negotiated::new(self.delayed_ack, cnxn, self.config)?;
-        Ok(Connection {
-            transport: self.transport,
-            table: ChannelTable::new(negotiated.config.max_channels(), negotiated.rx_policy()),
-            negotiated,
-            incoming: IncomingQueue::default(),
-            recv_buf: self.recv_buf,
-            desync: self.desync,
-        })
-    }
-
-    pub(super) async fn send(
-        &mut self,
-        pkt: &Packet,
-    ) -> Result<(), Error<<T as ErrorType>::Error>> {
-        send_pkt(&mut self.transport, &self.desync, pkt, Checksum::Compute).await
-    }
-
-    pub(super) async fn recv(&mut self) -> Result<Packet, Error<<T as ErrorType>::Error>> {
-        loop {
-            let pkt = recv_pkt(
-                &mut self.transport,
-                &mut self.recv_buf,
-                self.config.max_payload(),
-            )
-            .await?;
-            match pkt.command {
-                Command::Connect | Command::Auth | Command::StartTls => return Ok(pkt),
-                Command::Close | Command::Ready | Command::Write | Command::Open => {
-                    log::debug!("dropping stale {:?} during handshake", pkt.command);
-                }
-                other => return Err(ProtocolError::UnexpectedCommand(other).into()),
-            }
         }
     }
 }

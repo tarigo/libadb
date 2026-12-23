@@ -294,7 +294,7 @@ fn connect_with_key(
     let banner = HostBanner::Raw(banner);
     let config = ConnectionConfig::new();
     if options.require_tls {
-        block_on::block_on(Connection::connect_tls_only(t, auth, banner, config, &tls))
+        block_on::block_on(Connection::connect_tls_only(t, banner, config, &tls))
     } else {
         block_on::block_on(Connection::connect_tls(t, auth, banner, config, &tls))
     }
