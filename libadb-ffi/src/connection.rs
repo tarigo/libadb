@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use libadb::base::auth::Authenticator;
 use libadb::base::connection::{Connection, ConnectionConfig, HostBanner};
 use libadb::split::{Reader, SplitIncoming, Writer};
+use libadb::transport::tcp::BlockingTcp;
 use libadb::Splittable;
 
 use crate::auth::{self, adb_authenticator_t};
@@ -30,7 +31,7 @@ pub(crate) type FfiIncoming = SplitIncoming<FfiWriteHalf>;
 pub struct adb_connection_t {
     pub(crate) reader: Arc<Mutex<FfiReader>>,
     pub(crate) writer: FfiWriter,
-    pub(crate) tcp_socket: Option<std::net::TcpStream>,
+    pub(crate) tcp_socket: Option<BlockingTcp>,
     pub(crate) staged_incoming: Mutex<Option<FfiIncoming>>,
 }
 
@@ -253,7 +254,7 @@ pub unsafe extern "C" fn adb_connection_set_io_timeout_ms(
     }
     // SAFETY: non-null, and a valid handle per `# Safety`.
     let conn = unsafe { &*conn };
-    let Some(socket) = &conn.tcp_socket else {
+    let Some(socket) = conn.tcp_socket.as_ref().map(BlockingTcp::get_ref) else {
         return error::fail_invalid_arg("timeouts apply to tcp:// transports only");
     };
     let as_duration = |ms: u32| (ms > 0).then(|| std::time::Duration::from_millis(u64::from(ms)));
