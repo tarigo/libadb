@@ -1,8 +1,9 @@
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use std::io::{self, ErrorKind};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Instant;
 
 use embedded_io::ErrorType;
@@ -15,6 +16,10 @@ use rustix::io::Errno;
 /// The longest single wait: some systems count one in an `i32` of
 /// milliseconds, which `timeout_ms` can exceed.
 const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
+
+/// The least one of several addresses gets to answer in, time allowing:
+/// room for a lost SYN to be sent again.
+const LEAST_SHARE: Duration = Duration::from_secs(2);
 
 pub(crate) struct Deadline {
     at: Instant,
@@ -55,13 +60,23 @@ impl Deadline {
     pub(crate) fn dial(&self, host: &str, port: u16) -> io::Result<BlockingTcp> {
         let resolved = (host, port).to_socket_addrs();
         self.left()?;
+        let addrs: Vec<_> = resolved?.collect();
+        let stream = self.dial_each(&addrs, TcpStream::connect_timeout)?;
+        stream.set_nodelay(true)?;
+        Ok(BlockingTcp::new(stream))
+    }
+
+    fn dial_each<S>(
+        &self,
+        addrs: &[SocketAddr],
+        mut connect: impl FnMut(&SocketAddr, Duration) -> io::Result<S>,
+    ) -> io::Result<S> {
         let mut last = None;
-        for addr in resolved? {
-            match TcpStream::connect_timeout(&addr, self.left()?) {
-                Ok(stream) => {
-                    stream.set_nodelay(true)?;
-                    return Ok(BlockingTcp::new(stream));
-                }
+        for (still, addr) in (1..=addrs.len() as u32).rev().zip(addrs) {
+            let left = self.left()?;
+            let share = (left / still).max(LEAST_SHARE).min(left);
+            match connect(addr, share) {
+                Ok(stream) => return Ok(stream),
                 Err(e) => last = Some(e),
             }
         }
@@ -381,6 +396,49 @@ mod tests {
 
         assert_eq!(read.unwrap_err().kind(), ErrorKind::TimedOut);
         assert!(deadline.expired());
+    }
+
+    fn addresses(count: u16) -> Vec<SocketAddr> {
+        (1..=count)
+            .map(|port| SocketAddr::from(([127, 0, 0, 1], port)))
+            .collect()
+    }
+
+    /// What `connect_timeout` says when its own limit runs out: no
+    /// system error behind it.
+    fn no_answer() -> io::Error {
+        io::Error::new(ErrorKind::TimedOut, "connection timed out")
+    }
+
+    #[test]
+    fn an_address_that_stays_silent_leaves_time_for_the_next() {
+        let deadline = after(Duration::from_secs(60));
+        let mut limits = Vec::new();
+
+        let reached = deadline.dial_each(&addresses(3), |addr, limit| {
+            limits.push(limit.as_secs_f32().round() as u32);
+            match addr.port() {
+                3 => Ok(addr.port()),
+                _ => Err(no_answer()),
+            }
+        });
+
+        assert_eq!(reached.unwrap(), 3);
+        // Nobody waits here, so each finds the whole minute to share.
+        assert_eq!(limits, [20, 30, 60]);
+        assert!(!deadline.expired());
+    }
+
+    #[test]
+    fn a_short_deadline_is_not_split_too_thin_to_connect_in() {
+        let mut limits = Vec::new();
+
+        let _ = after(Duration::from_secs(3)).dial_each(&addresses(3), |_, limit| {
+            limits.push(limit.as_secs_f32().round() as u32);
+            Err::<(), _>(io::ErrorKind::ConnectionRefused.into())
+        });
+
+        assert_eq!(limits, [2, 2, 3]);
     }
 
     // A NUL in the host fails resolution at once, with no resolver to
