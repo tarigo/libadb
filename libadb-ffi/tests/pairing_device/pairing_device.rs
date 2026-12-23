@@ -153,7 +153,7 @@ pub fn spawn_pairing_device_that(
     let config = device_config();
 
     let handle = std::thread::spawn(move || {
-        let (socket, _) = listener.accept().unwrap();
+        let socket = crate::common::accept(&listener);
         // Set while the host is still there: macOS refuses socket
         // options once the peer has gone.
         socket
@@ -217,8 +217,18 @@ pub fn spawn_pairing_device_that(
             // Closing over bytes nobody read is what sends a reset, and
             // the host must be done writing them by then.
             let mut unread = vec![0u8; 16 * 1024];
-            while tls.sock.peek(&mut unread).unwrap() < sealed.len() {
-                std::thread::yield_now();
+            let started = std::time::Instant::now();
+            loop {
+                let arrived = tls.sock.peek(&mut unread).unwrap();
+                if arrived >= sealed.len() {
+                    break;
+                }
+                assert_ne!(arrived, 0, "the host left before its key was sent");
+                assert!(
+                    started.elapsed() < crate::common::BOUND,
+                    "the host's key never came whole"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(1));
             }
             tls.write_all(&frame(1, &sealed)).unwrap();
             tls.flush().unwrap();

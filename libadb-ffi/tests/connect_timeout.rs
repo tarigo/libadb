@@ -131,7 +131,7 @@ fn stalling_device(
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let handle = thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = common::accept(&listener);
         stream.set_nodelay(true).unwrap();
         // Set while the host is still there: macOS refuses socket
         // options once the peer has gone.
