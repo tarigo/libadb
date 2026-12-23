@@ -324,7 +324,9 @@ let out = shell::v2::exec(&mut shell, "getprop ro.product.model", &mut rx).await
   `tls`) — положить ключ на устройство, которое его ещё не видело,
   через диалог сопряжения
 - параметры соединения (`adb_connect_with_options`) —
-  `ADB_CONNECT_REQUIRE_TLS` для соединения только по TLS
+  `ADB_CONNECT_REQUIRE_TLS` для соединения только по TLS и `timeout_ms`,
+  единый дедлайн на установку TCP-соединения и всё рукопожатие;
+  `adb_pair_with_options` даёт такой же дедлайн сопряжению
 - открытие/чтение/запись/закрытие канала
 - сессия `shell_v2` с кадрированием, stdin и ресайзом PTY
 - структурированные запросы фичей (`adb_connection_has_feature`,
