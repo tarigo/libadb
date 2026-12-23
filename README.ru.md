@@ -53,7 +53,7 @@ async-рантаймы; отдельный крейт `libadb-ffi` предос�
 включите `rusb` напрямую:
 
 ```toml
-libadb = { version = "0.9", default-features = false, features = ["tokio", "rusb"] }
+libadb = { version = "0.10", default-features = false, features = ["tokio", "rusb"] }
 ```
 
 Ядро крейта — `no_std + alloc`; любая рантайм-фича подтягивает `std`.
@@ -62,7 +62,7 @@ libadb = { version = "0.9", default-features = false, features = ["tokio", "rusb
 
 ```toml
 [dependencies]
-libadb = { version = "0.9", features = ["tokio"] }
+libadb = { version = "0.10", features = ["tokio"] }
 ```
 
 Разовая команда через `shell::v2`:
