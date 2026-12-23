@@ -62,3 +62,22 @@ fn the_connect_initializer_fills_every_field() {
          const void *use(void) { return &options; }\n",
     );
 }
+
+#[cfg(feature = "pairing")]
+#[test]
+fn the_pair_options_are_laid_out_as_the_header_says() {
+    assert_compiles(&layout!(adb_pair_options_t {
+        size,
+        flags,
+        timeout_ms
+    }));
+}
+
+#[cfg(feature = "pairing")]
+#[test]
+fn the_pair_initializer_fills_every_field() {
+    assert_compiles(
+        "static const adb_pair_options_t options = ADB_PAIR_OPTIONS_INIT;\n\
+         const void *use(void) { return &options; }\n",
+    );
+}

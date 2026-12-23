@@ -402,6 +402,8 @@ adb_status_t adb_pair(
  *   size    sizeof(adb_pair_options_t), which the initializer fills in.
  *           A size the library does not know is ADB_ERR_INVALID_ARG, as
  *           for adb_connect_options_t.
+ *   flags   0: none are defined yet. A bit the library does not know is
+ *           ADB_ERR_INVALID_ARG.
  *   timeout_ms
  *           how long the whole call may take, in milliseconds; 0 for no
  *           deadline. One clock over the dial, the TLS handshake and
@@ -422,10 +424,11 @@ adb_status_t adb_pair(
  */
 typedef struct {
     size_t   size;
+    uint32_t flags;
     uint32_t timeout_ms;
 } adb_pair_options_t;
 
-#define ADB_PAIR_OPTIONS_INIT { sizeof(adb_pair_options_t), 0 }
+#define ADB_PAIR_OPTIONS_INIT { sizeof(adb_pair_options_t), 0, 0 }
 
 /*
  * adb_pair() under `options`; the other arguments are adb_pair()'s.

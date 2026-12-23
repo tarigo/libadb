@@ -82,6 +82,8 @@ pub struct adb_pair_options_t {
     /// `sizeof(adb_pair_options_t)` as the caller's header has it. A
     /// size this library does not know is refused.
     pub size: usize,
+    /// None are defined yet: 0. A bit set here is refused.
+    pub flags: u32,
     /// Milliseconds the whole call may take, from the dial to the end
     /// of the exchange; 0 for no deadline. Past it the call is
     /// [`AdbStatus::Timeout`](crate::AdbStatus::Timeout).
@@ -105,11 +107,27 @@ impl PairOptions {
         }
         // SAFETY: non-null, and readable as its `size` says per `# Safety`.
         let options = unsafe { read_sized(options) }?;
+
+        if options.flags != 0 {
+            return Err(format!(
+                "pair flag bits {:#x} are not ones this library knows",
+                options.flags
+            ));
+        }
         Ok(Self {
             deadline: Deadline::after_ms(options.timeout_ms),
         })
     }
 }
+
+/// Padding would hide an option added in its place: the size would stay
+/// the same, and a library that cannot read the option would drop it.
+const _: () = {
+    const UNPADDED: usize = size_of::<usize>() + 2 * size_of::<u32>();
+    assert!(size_of::<adb_connect_options_t>() == UNPADDED);
+    #[cfg(feature = "pairing")]
+    assert!(size_of::<adb_pair_options_t>() == UNPADDED);
+};
 
 /// Read an options structure whose first field is its own `size`.
 ///

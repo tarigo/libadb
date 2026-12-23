@@ -55,6 +55,7 @@ struct Paired {
 fn options(timeout: Duration) -> adb::adb_pair_options_t {
     adb::adb_pair_options_t {
         size: size_of::<adb::adb_pair_options_t>(),
+        flags: 0,
         timeout_ms: timeout.as_millis() as u32,
     }
 }
@@ -193,6 +194,29 @@ fn a_size_the_library_does_not_know_is_refused_before_dialling() {
         paired.message
     );
     assert!(paired.message.contains("size"), "{}", paired.message);
+}
+
+#[test]
+fn a_flag_the_library_does_not_know_is_refused_before_dialling() {
+    // As for the size: nothing listens here.
+    let addr = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().to_string()
+    };
+    let unknown = adb::adb_pair_options_t {
+        flags: 1,
+        ..options(Duration::ZERO)
+    };
+
+    let paired = pair(&addr, Some(unknown));
+
+    assert_eq!(
+        paired.status,
+        adb::AdbStatus::InvalidArg,
+        "{}",
+        paired.message
+    );
+    assert!(paired.message.contains("flag"), "{}", paired.message);
 }
 
 #[test]
