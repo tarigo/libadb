@@ -98,11 +98,7 @@ fn pair(addr: &str, options: Option<adb::adb_pair_options_t>) -> Paired {
 
 fn assert_timed_out(paired: &Paired, timeout: Duration) {
     assert_eq!(paired.status, adb::AdbStatus::Timeout, "{}", paired.message);
-    assert!(
-        paired.took >= timeout,
-        "gave up after {:?}, before the {timeout:?} it was given",
-        paired.took
-    );
+    common::assert_ended_at(paired.took, timeout);
 }
 
 /// A pairing port that takes the connection and never says a word of

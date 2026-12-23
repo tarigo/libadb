@@ -155,11 +155,7 @@ fn assert_timed_out(connected: &Connected, timeout: Duration) {
         connected.conn.is_null(),
         "an expired connect leaves no handle"
     );
-    assert!(
-        connected.took >= timeout,
-        "gave up after {:?}, before the {timeout:?} it was given",
-        connected.took
-    );
+    common::assert_ended_at(connected.took, timeout);
 }
 
 #[test]

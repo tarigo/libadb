@@ -217,6 +217,17 @@ pub fn frames(mut stream: &[u8]) -> Vec<(u8, Vec<u8>)> {
 /// fails.
 pub const BOUND: Duration = Duration::from_secs(10);
 
+/// How late a call may come back from its deadline on a busy machine.
+const LATENESS: Duration = Duration::from_secs(2);
+
+/// Hold a call that ended at its deadline to it from both sides.
+pub fn assert_ended_at(took: Duration, timeout: Duration) {
+    assert!(
+        (timeout..timeout + LATENESS).contains(&took),
+        "gave up after {took:?}, given {timeout:?}"
+    );
+}
+
 /// Run `call` on a thread of its own and wait [`BOUND`] for it, so a C
 /// call that hangs fails its test instead of hanging the run.
 pub fn within<T: Send + 'static>(what: &str, call: impl FnOnce() -> T + Send + 'static) -> T {
