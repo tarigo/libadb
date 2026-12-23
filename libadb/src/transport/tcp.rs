@@ -30,14 +30,18 @@ pub type SmolTcp = embedded_io_adapters::futures_03::FromFutures<smol::net::TcpS
 /// async runtime it would stall the executor thread; use that
 /// runtime's own TCP transport there.
 ///
-/// Splitting clones the socket, so the halves read and write one
-/// connection independently.
+/// Splitting shares the socket, so the halves read and write one
+/// connection independently. They hold one handle between them, and so
+/// does a clone: an option set through [`get_ref`](Self::get_ref) holds
+/// for all of them, timeouts on Windows included, which a duplicated
+/// handle would not see.
 #[cfg(feature = "split")]
-#[derive(Debug)]
-pub struct BlockingTcp(std::net::TcpStream);
+#[derive(Debug, Clone)]
+pub struct BlockingTcp(alloc::sync::Arc<std::net::TcpStream>);
 
 #[cfg(feature = "split")]
 mod blocking {
+    use alloc::sync::Arc;
     use std::io;
     use std::net::TcpStream;
 
@@ -57,7 +61,7 @@ mod blocking {
         /// Wrap a connected socket as it is, options included: unlike
         /// a dial through `Inline`, this leaves Nagle as it finds it.
         pub fn new(stream: TcpStream) -> Self {
-            Self(stream)
+            Self(Arc::new(stream))
         }
 
         /// The socket underneath, for options such as timeouts.
@@ -72,17 +76,17 @@ mod blocking {
 
     impl embedded_io_async::Read for BlockingTcp {
         async fn read(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
-            past_signals(|| io::Read::read(&mut self.0, buf))
+            past_signals(|| io::Read::read(&mut self.get_ref(), buf))
         }
     }
 
     impl embedded_io_async::Write for BlockingTcp {
         async fn write(&mut self, buf: &[u8]) -> Result<usize, io::Error> {
-            past_signals(|| io::Write::write(&mut self.0, buf))
+            past_signals(|| io::Write::write(&mut self.get_ref(), buf))
         }
 
         async fn flush(&mut self) -> Result<(), io::Error> {
-            io::Write::flush(&mut self.0)
+            io::Write::flush(&mut self.get_ref())
         }
     }
 
@@ -96,8 +100,7 @@ mod blocking {
         type ReadHalf = BlockingTcp;
         type WriteHalf = BlockingTcp;
         fn split(self) -> Result<(Self::ReadHalf, Self::WriteHalf), io::Error> {
-            let clone = self.0.try_clone()?;
-            Ok((BlockingTcp(self.0), BlockingTcp(clone)))
+            Ok((self.clone(), self))
         }
     }
 }

@@ -1,5 +1,4 @@
 use embedded_io::ErrorType;
-use std::net::TcpStream;
 
 use libadb::transport::any::{self, ConnectError};
 use libadb::transport::common::Transport;
@@ -38,10 +37,10 @@ fn tcp(plain: BlockingTcp) -> FfiTcp {
     }
 }
 
-pub(crate) fn connect(uri: &str) -> Result<(FfiTransport, Option<TcpStream>), FfiConnectError> {
+pub(crate) fn connect(uri: &str) -> Result<(FfiTransport, Option<BlockingTcp>), FfiConnectError> {
     match crate::block_on::block_on(any::connect::<Inline, Backend>(uri))? {
         Transport::Tcp(plain) => {
-            let socket = plain.get_ref().try_clone().map_err(ConnectError::Tcp)?;
+            let socket = plain.clone();
             Ok((Transport::Tcp(tcp(plain)), Some(socket)))
         }
         Transport::Usb(usb) => Ok((Transport::Usb(usb), None)),

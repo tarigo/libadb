@@ -44,6 +44,20 @@ fn the_halves_of_a_split_share_one_connection() {
     assert_eq!(&got, b"pong");
 }
 
+/// Windows keeps a socket timeout on the handle it was set on, so one
+/// set on a duplicate would hold nobody.
+#[test]
+fn the_halves_of_a_split_are_one_handle() {
+    let (host, _device) = connected();
+    let tcp = BlockingTcp::new(host);
+    let kept = tcp.clone();
+
+    let (rx, tx) = tcp.split().unwrap();
+
+    assert!(core::ptr::eq(rx.get_ref(), kept.get_ref()));
+    assert!(core::ptr::eq(tx.get_ref(), kept.get_ref()));
+}
+
 #[test]
 fn wrapping_a_socket_leaves_its_options_alone() {
     let (host, _device) = connected();
