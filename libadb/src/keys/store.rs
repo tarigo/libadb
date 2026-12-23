@@ -276,7 +276,9 @@ fn create_dir(dir: &Path) -> Result<(), StoreError> {
         path.push(component);
         match create_one(&path) {
             Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            // Asked to create `C:`, Windows denies access instead of
+            // saying that it exists.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists || path.is_dir() => {}
             Err(source) => return Err(StoreError::Io { path, source }),
         }
     }
