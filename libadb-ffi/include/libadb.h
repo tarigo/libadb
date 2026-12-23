@@ -417,10 +417,12 @@ adb_status_t adb_pair(
  * have stored the key. Try adb_connect() before pairing again: the
  * pairing port is gone if it did.
  *
- * The other way round, a pairing the device has completed is ADB_OK
- * even if the deadline passes while the session is being closed. The
- * key is stored by then and the port is gone, so ADB_ERR_TIMEOUT would
- * send the caller back to pair with a port that no longer answers.
+ * The other way round, once the device has answered under the right
+ * code the call is ADB_OK, even if the deadline passes while the session
+ * is being closed. The key is sent by then and the port goes away, so
+ * ADB_ERR_TIMEOUT would send the caller back to pair with a port that no
+ * longer answers. As after adb_pair(), the device stores the key a
+ * moment later.
  */
 typedef struct {
     size_t   size;
