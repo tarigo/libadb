@@ -1614,6 +1614,62 @@ async fn a_device_that_connects_in_the_clear_is_refused_under_tls_only() {
 }
 }
 
+/// A peer in the middle that offers TLS, ends it with a certificate of
+/// its own and puts a token it took from a device inside. Gives back
+/// the command of whatever the host answers the token with, or `None`
+/// if the host hangs up instead.
+fn spawn_peer_that_relays_a_token_inside_tls() -> (SocketAddr, JoinHandle<Option<u32>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let handle = std::thread::spawn(move || {
+        let mut socket = tls_device::accept(&listener);
+        let (command, _, _, _) = read_packet(&mut socket);
+        assert_eq!(command, CMD_CNXN, "the host opens with CNXN");
+        socket
+            .write_all(&packet(CMD_STLS, STLS_VERSION, 0, &[]))
+            .unwrap();
+        let (command, _, _, _) = read_packet(&mut socket);
+        assert_eq!(command, CMD_STLS, "the host answers STLS with STLS");
+
+        let conn = ServerConnection::new(device_config(KeyPolicy::Accept)).unwrap();
+        let mut tls = StreamOwned::new(conn, socket);
+        tls.write_all(&packet(CMD_AUTH, AUTH_TOKEN, 0, &[7u8; 20]))
+            .unwrap();
+        tls.flush().unwrap();
+
+        let mut h = [0u8; 24];
+        tls.read_exact(&mut h)
+            .ok()
+            .map(|()| fake_device::decode_header(&h).command)
+    });
+
+    (addr, handle)
+}
+
+rt_test! {
+async fn a_token_sent_inside_tls_is_left_unsigned_under_tls_only() {
+    // TLS here ends at whoever holds the other certificate, which is
+    // taken on trust: the token can still be another device's.
+    let (addr, peer) = spawn_peer_that_relays_a_token_inside_tls();
+
+    let err = failed_tls_only_connect(addr).await;
+
+    assert!(
+        matches!(
+            err,
+            Error::Protocol(ProtocolError::UnexpectedCommand(Command::Auth))
+        ),
+        "got {err:?}"
+    );
+    assert_eq!(
+        peer.join().unwrap(),
+        None,
+        "the host hung up without a signature or a key"
+    );
+}
+}
+
 /// A device that asks for TLS, reads the ClientHello, answers it with
 /// `reply` and hangs up, long before the host's certificate could have
 /// reached it.

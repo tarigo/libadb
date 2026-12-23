@@ -153,10 +153,11 @@ typedef struct {
  * handshake in the clear, as the legacy port `adb tcpip` opens does, is
  * ADB_ERR_TLS_NOT_OFFERED.
  *
- * The refusal comes before anything is signed. An AUTH token that
- * arrives in the clear gets no signature and the public key is not
- * offered, so a peer in the middle that relays a token from a device
- * gets nothing it could answer that device with. A TLS client
+ * The refusal comes before anything is signed. An AUTH token gets no
+ * signature and the public key is not offered, so a peer in the middle
+ * that relays a token from a device gets nothing it could answer that
+ * device with. That holds inside TLS too, since the session may end at
+ * that very peer: a token there is ADB_ERR_PROTOCOL. A TLS client
  * signature covers the session it was made in and cannot be carried
  * into another.
  *
