@@ -207,8 +207,8 @@ fn exchange(
     let mut transport = MaybeTls::plain(socket);
     let paired =
         block_on(pair(&mut transport, tls, key, code, &mut OsRng)).map_err(error::fail_pairing)?;
-    // The device has the key: a deadline that passes during the
-    // goodbye must not turn that into a timeout.
+    // The code was right and the key is sent: a deadline that passes
+    // during the goodbye must not turn that into a timeout.
     let _ = block_on(transport.shutdown());
     Ok(paired)
 }
