@@ -79,7 +79,7 @@ impl<E> From<ReadExactError<TlsError<E>>> for PairingError<E> {
     }
 }
 
-/// What the device tells us once it has taken the key.
+/// What the device tells us about itself when the code was right.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Paired {
@@ -109,8 +109,11 @@ pub struct Paired {
 /// `adb` does, though the pairing server checks no certificate. `rng`
 /// draws the SPAKE2 secret.
 ///
-/// On success the device has `key` and will accept it over TLS from
-/// then on, exactly as it accepts a key approved at a USB prompt.
+/// On success the code was right and `key` is sent. The device stores
+/// it and accepts it over TLS from then on, exactly as it accepts a key
+/// approved at a USB prompt. It answers before it reads the key and
+/// never confirms storing it, so a connect made at once can still find
+/// the key unknown.
 ///
 /// A wrong code arrives as [`PairingError::WrongCode`]: the device
 /// sends its half before it reads ours, and that half will not decrypt

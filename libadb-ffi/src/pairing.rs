@@ -21,8 +21,9 @@ use crate::transport::FfiConnectError;
 /// GUID, with the truncate-and-report convention of
 /// [`adb_connection_features`](crate::adb_connection_features).
 ///
-/// Returns [`AdbStatus::Ok`] once the device has stored the key. Blocks
-/// until the exchange ends; there is no timeout. See `libadb.h`.
+/// Returns [`AdbStatus::Ok`] once the key is sent and the code has
+/// proved right; the device stores the key a moment later. Blocks until
+/// the exchange ends; there is no timeout. See `libadb.h`.
 ///
 /// # Safety
 /// The four strings must be valid null-terminated C strings. `guid`

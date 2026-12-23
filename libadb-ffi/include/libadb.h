@@ -262,10 +262,13 @@ void adb_key_free(adb_key_t *key);
  *                  adb_connection_features(); either pointer may be
  *                  NULL.
  *
- * Returns ADB_OK once the device has stored the key, even if the GUID
- * copy was cut short: by then the pairing is done and the port is gone,
- * so a short buffer is no reason to fail. From then on the same
- * priv_key_pem / pub_key connect over TLS through adb_connect().
+ * Returns ADB_OK once the key is sent and the device's own answer has
+ * shown that the code was right, even if the GUID copy was cut short:
+ * the pairing is done on this side, so a short buffer is no reason to
+ * fail. The same priv_key_pem / pub_key then connect over TLS through
+ * adb_connect(). The device answers before it reads the key and never
+ * confirms storing it, so a connect made at once can still be
+ * ADB_ERR_AUTH: try again shortly before pairing anew.
  *
  * ADB_ERR_PAIRING is the device saying no (wrong code, or it ended the
  * exchange); ADB_ERR_CONNECT means nothing answered at that address,
