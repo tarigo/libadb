@@ -203,6 +203,14 @@ let conn = Connection::connect(
   `libadb-ffi` и обычный `adb_connect`. Без неё устройство отвечает на
   рукопожатие пакетом `STLS`, и `connect` возвращает
   `ProtocolError::TlsRequired` (из C — `ADB_ERR_TLS_REQUIRED`).
+- `connect_tls` и `adb_connect` обслуживают устройство, которое не
+  просит TLS, в открытую. `Connection::connect_tls_only`, а из C —
+  `ADB_CONNECT_REQUIRE_TLS` через `adb_connect_with_options`, отказывают
+  такому устройству до того, как для него что-либо подписано. Подлинность
+  устройства не проверяет ни тот, ни другой: из C и с
+  `TlsClientConfig::adb` его сертификат принимается на веру, как и в
+  `adb`. Из Rust проверить его может конфигурация `rustls` со своим
+  верификатором, переданная через `TlsClientConfig::from_rustls`.
 - Сопряжению `adb pair` нужна фича `pairing` — и у `libadb-ffi` тоже,
   где она добавляет `adb_pair`. Ключ, которому устройство уже доверяет,
   подтверждённый по USB, принимается по TLS и без неё: adbd сверяет оба
@@ -315,6 +323,8 @@ let out = shell::v2::exec(&mut shell, "getprop ro.product.model", &mut rx).await
 - сопряжение `adb pair` (`adb_pair`, `--features pairing`, влечёт
   `tls`) — положить ключ на устройство, которое его ещё не видело,
   через диалог сопряжения
+- параметры соединения (`adb_connect_with_options`) —
+  `ADB_CONNECT_REQUIRE_TLS` для соединения только по TLS
 - открытие/чтение/запись/закрытие канала
 - сессия `shell_v2` с кадрированием, stdin и ресайзом PTY
 - структурированные запросы фичей (`adb_connection_has_feature`,

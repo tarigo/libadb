@@ -200,6 +200,14 @@ programs (`cargo run -p libadb --example shell_v2 -- 127.0.0.1:5555 …`).
   feature and plain `adb_connect`. Without it the device answers the
   handshake with `STLS` and `connect` fails with
   `ProtocolError::TlsRequired` (`ADB_ERR_TLS_REQUIRED` from C).
+- `connect_tls` and `adb_connect` serve a device that never asks for TLS
+  in the clear. `Connection::connect_tls_only`, or
+  `ADB_CONNECT_REQUIRE_TLS` through `adb_connect_with_options` from C,
+  refuses one before anything is signed for it. Neither authenticates
+  the device: from C and with `TlsClientConfig::adb` its certificate is
+  taken on trust, as `adb` takes it. From Rust, a `rustls` config with a
+  verifier of your own, passed through `TlsClientConfig::from_rustls`,
+  can check it.
 - `adb pair` needs the `pairing` feature — on `libadb-ffi` too, where
   it adds `adb_pair`. A key the device already trusts, one approved at
   a USB prompt, is accepted over TLS without it: adbd checks both
@@ -309,6 +317,8 @@ transport so callers see a fully blocking API. The header lives at
 - `adb pair` (`adb_pair`, `--features pairing`, which implies `tls`) —
   put the key on a device that has never seen it, through its pairing
   dialog
+- connection options (`adb_connect_with_options`) —
+  `ADB_CONNECT_REQUIRE_TLS` for a connection over TLS or none
 - channel open/read/write/close
 - `shell_v2` session with framing, stdin, PTY resize
 - structured feature queries (`adb_connection_has_feature`,
