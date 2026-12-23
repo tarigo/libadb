@@ -9,7 +9,7 @@ use std::net::{TcpListener, TcpStream};
 use std::ptr;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const CMD_CNXN: u32 = 0x4e58_4e43;
 pub const CMD_OPEN: u32 = 0x4e45_504f;
@@ -216,6 +216,26 @@ pub fn frames(mut stream: &[u8]) -> Vec<(u8, Vec<u8>)> {
 /// How long a call that is not supposed to hang gets before its test
 /// fails.
 pub const BOUND: Duration = Duration::from_secs(10);
+
+/// Accept the host, or fail once [`BOUND`] has passed: a host whose
+/// deadline ran out before it dialled never comes.
+pub fn accept(listener: &TcpListener) -> TcpStream {
+    let started = Instant::now();
+    listener.set_nonblocking(true).unwrap();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                // macOS hands the listener's mode down to the stream.
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) => panic!("accepting the host: {e}"),
+        }
+        assert!(started.elapsed() < BOUND, "the host never dialled");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
 
 /// How late a call may come back from its deadline on a busy machine.
 const LATENESS: Duration = Duration::from_secs(2);

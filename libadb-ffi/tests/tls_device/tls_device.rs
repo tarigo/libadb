@@ -22,8 +22,8 @@ use libadb::tls::rustls::server::danger::{ClientCertVerified, ClientCertVerifier
 use libadb::tls::rustls::{DistinguishedName, ServerConfig, ServerConnection, StreamOwned};
 
 use crate::common::{
-    header, read_packet, CMD_CLSE, CMD_CNXN, CMD_OKAY, CMD_OPEN, CMD_STLS, CMD_WRTE, MAX_PAYLOAD,
-    STLS_VERSION, VERSION,
+    accept, header, read_packet, CMD_CLSE, CMD_CNXN, CMD_OKAY, CMD_OPEN, CMD_STLS, CMD_WRTE,
+    MAX_PAYLOAD, STLS_VERSION, VERSION,
 };
 
 /// The TLS session as the device holds it.
@@ -206,7 +206,7 @@ where
     let config = device_config(policy);
 
     let handle = std::thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
+        let mut socket = accept(&listener);
         socket.set_nodelay(true).unwrap();
 
         // In the clear: the host's CNXN, then the demand for TLS.

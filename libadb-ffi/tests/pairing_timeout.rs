@@ -107,7 +107,7 @@ fn silent_port() -> (String, JoinHandle<bool>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let handle = thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = common::accept(&listener);
         stream.set_read_timeout(Some(common::BOUND)).unwrap();
         let mut sink = [0u8; 4096];
         loop {

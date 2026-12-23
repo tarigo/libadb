@@ -10,6 +10,9 @@ use std::sync::LazyLock;
 use libadb::keys::rsa::rand_core::OsRng;
 use libadb::keys::{AdbKey, KeyName};
 
+#[path = "common/common.rs"]
+mod common;
+
 #[path = "pairing_device/pairing_device.rs"]
 mod pairing_device;
 use pairing_device::{spawn_pairing_device, spawn_pairing_device_that, Conduct, DEVICE_GUID};
