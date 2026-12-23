@@ -201,8 +201,11 @@ where
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
 
+    // Minted before the host can dial: a test that gives the host a
+    // deadline must not spend it on the device making its certificate.
+    let config = device_config(policy);
+
     let handle = std::thread::spawn(move || {
-        let config = device_config(policy);
         let (mut socket, _) = listener.accept().unwrap();
         socket.set_nodelay(true).unwrap();
 
