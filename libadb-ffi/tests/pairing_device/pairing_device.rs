@@ -40,6 +40,9 @@ pub enum Conduct {
     /// Read the host's SPAKE2 message and answer nothing, holding the
     /// connection until the host lets go of it.
     Stall,
+    /// Wait for the host's key, answer, and go away with a reset, so
+    /// that the host's goodbye has nowhere to go.
+    ResetAfterAnswer,
 }
 
 /// What the device came away with.
@@ -210,6 +213,17 @@ pub fn spawn_pairing_device_that(
         answer[0] = 1;
         answer[1..1 + DEVICE_GUID.len()].copy_from_slice(DEVICE_GUID.as_bytes());
         let sealed = cipher.seal(&answer);
+        if let Conduct::ResetAfterAnswer = conduct {
+            // Closing over bytes nobody read is what sends a reset, and
+            // the host must be done writing them by then.
+            let mut unread = vec![0u8; 16 * 1024];
+            while tls.sock.peek(&mut unread).unwrap() < sealed.len() {
+                std::thread::yield_now();
+            }
+            tls.write_all(&frame(1, &sealed)).unwrap();
+            tls.flush().unwrap();
+            return outcome;
+        }
         tls.write_all(&frame(1, &sealed)).unwrap();
         tls.flush().unwrap();
 
