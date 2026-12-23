@@ -171,9 +171,10 @@ pub enum ProtocolError {
     /// whatever follows `STLS` before the session starts is another
     /// plaintext packet, not the beginning of TLS.
     ///
-    /// Returned by `Connection::connect_tls`. Only what arrived along
-    /// with the `STLS` is caught here; plaintext sent later reaches the
-    /// session and fails the handshake as a broken record.
+    /// Returned by `Connection::connect_tls` and
+    /// `Connection::connect_tls_only`. Only what arrived along with the
+    /// `STLS` is caught here; plaintext sent later reaches the session
+    /// and fails the handshake as a broken record.
     DataAfterStls,
     /// The device answered the handshake in the clear, with CNXN or
     /// AUTH, where a connection that runs over TLS or not at all waits
