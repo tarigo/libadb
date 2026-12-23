@@ -201,8 +201,10 @@ fn exchange(
         Some(deadline) => deadline.dial(host, port),
         None => block_on(Inline::connect_tcp(host, port)),
     };
-    let socket = dialled.map_err(|e| error::fail_ffi_connect(FfiConnectError::Tcp(e)))?;
-    let mut transport = MaybeTls::plain(DeadlineTcp::new(socket, deadline));
+    let socket = dialled
+        .and_then(|socket| DeadlineTcp::new(socket, deadline))
+        .map_err(|e| error::fail_ffi_connect(FfiConnectError::Tcp(e)))?;
+    let mut transport = MaybeTls::plain(socket);
     let paired =
         block_on(pair(&mut transport, tls, key, code, &mut OsRng)).map_err(error::fail_pairing)?;
     // The device has the key: a deadline that passes during the

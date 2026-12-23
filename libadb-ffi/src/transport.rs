@@ -59,7 +59,7 @@ pub(crate) fn connect(
     let Some(only) = tcp_only else {
         let opened = crate::block_on::block_on(any::connect::<Inline, Backend>(uri));
         return match opened.map_err(OpenError::Connect)? {
-            Transport::Tcp(plain) => Ok(with_socket(plain, None)),
+            Transport::Tcp(plain) => with_socket(plain, None),
             Transport::Usb(usb) => Ok((Transport::Usb(usb), None)),
         };
     };
@@ -72,14 +72,15 @@ pub(crate) fn connect(
         None => crate::block_on::block_on(Inline::connect_tcp(host, port)),
     };
     let plain = dialled.map_err(|e| OpenError::Connect(ConnectError::Tcp(e)))?;
-    Ok(with_socket(plain, only.deadline.clone()))
+    with_socket(plain, only.deadline.clone())
 }
 
 fn with_socket(
     plain: BlockingTcp,
     deadline: Option<Arc<Deadline>>,
-) -> (FfiTransport, Option<BlockingTcp>) {
+) -> Result<(FfiTransport, Option<BlockingTcp>), OpenError> {
     let socket = plain.clone();
-    let plain = DeadlineTcp::new(plain, deadline);
-    (Transport::Tcp(tcp(plain)), Some(socket))
+    let plain =
+        DeadlineTcp::new(plain, deadline).map_err(|e| OpenError::Connect(ConnectError::Tcp(e)))?;
+    Ok((Transport::Tcp(tcp(plain)), Some(socket)))
 }
