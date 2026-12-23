@@ -5,7 +5,6 @@
 
 use std::ffi::{CStr, CString};
 use std::ptr;
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 #[path = "common/common.rs"]
@@ -147,6 +146,7 @@ fn a_device_that_hangs_up_mid_handshake_is_io_not_auth() {
 fn a_packet_split_by_a_timeout_survives_it_over_tls() {
     use common::{header, read_packet, CMD_OKAY, CMD_OPEN, CMD_WRTE};
     use std::io::Write as _;
+    use std::sync::mpsc;
 
     let (half_tx, half_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel::<()>();

@@ -111,6 +111,7 @@ fn all_of_it_comes_back(
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 fn a_channel_read_gets_all_a_device_left_under_delayed_ack() {
     all_of_it_comes_back(
         DELAYED_ACK,
@@ -121,6 +122,7 @@ fn a_channel_read_gets_all_a_device_left_under_delayed_ack() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 fn a_channel_read_gets_all_a_device_left_without_delayed_ack() {
     all_of_it_comes_back(
         CLASSIC,
@@ -134,6 +136,7 @@ fn a_channel_read_gets_all_a_device_left_without_delayed_ack() {
 /// and ADB_ERR_IO is also what a timeout looks like. From the next call
 /// on there is no mistaking it.
 #[test]
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 fn a_channel_read_gets_all_a_device_left_with_no_close_under_delayed_ack() {
     all_of_it_comes_back(
         DELAYED_ACK,
@@ -144,6 +147,7 @@ fn a_channel_read_gets_all_a_device_left_with_no_close_under_delayed_ack() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 fn a_channel_read_gets_all_a_device_left_with_no_close_without_delayed_ack() {
     all_of_it_comes_back(
         CLASSIC,
@@ -262,6 +266,7 @@ fn all_the_frames() -> Vec<(u8, Vec<u8>)> {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 fn a_shell_read_gets_every_frame_a_device_left() {
     for features in [DELAYED_ACK, CLASSIC] {
         let (frames, status, then) = read_frames(features, Goes::ClosingTheChannel);
@@ -272,6 +277,7 @@ fn a_shell_read_gets_every_frame_a_device_left() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Winsock drops unread data on a reset")]
 fn a_shell_read_gets_every_frame_a_device_left_with_no_close() {
     for features in [DELAYED_ACK, CLASSIC] {
         let (frames, status, then) = read_frames(features, Goes::Abruptly);
