@@ -141,6 +141,19 @@ fn the_right_code_pairs_inside_the_deadline() {
 }
 
 #[test]
+fn a_goodbye_that_cannot_go_out_leaves_the_pairing_ok() {
+    // The code was right and the key is sent: reporting the close would
+    // send the caller back to a port that is gone.
+    let (addr, device) = spawn_pairing_device_that(CODE, Conduct::ResetAfterAnswer);
+
+    let paired = pair(&addr, Some(options(Duration::from_secs(5))));
+
+    assert_eq!(paired.status, adb::AdbStatus::Ok, "{}", paired.message);
+    assert_eq!(paired.guid, DEVICE_GUID.as_bytes());
+    device.join().unwrap();
+}
+
+#[test]
 fn no_options_pair_as_adb_pair_does() {
     let (addr, device) = spawn_pairing_device(CODE);
 
