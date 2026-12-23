@@ -63,7 +63,10 @@ where
         let mut handshake = Handshake::new(transport, auth, banner, config);
         let cnxn = match handshake.open().await? {
             Verdict::Connected(cnxn) => cnxn,
-            Verdict::StartTls(offer) => handshake.upgrade(offer, tls).await?,
+            Verdict::StartTls(offer) => {
+                let first = handshake.upgrade(offer, tls).await?;
+                handshake.settle(first).await?
+            }
         };
         handshake.assemble(cnxn)
     }
@@ -73,12 +76,15 @@ where
     /// As [`connect_tls`](Self::connect_tls), except that a device
     /// which answers the handshake in the clear is refused where
     /// `connect_tls` would serve it. The refusal comes before anything
-    /// is signed: a token that arrives in the clear gets no signature,
-    /// and the public key is not offered. That matters against a peer
-    /// in the middle, since a signature over a token it relayed from a
-    /// device would let it in there under this host's key; a TLS client
-    /// signature covers the session it was made in and cannot be
-    /// carried into another.
+    /// is signed: a token gets no signature, and the public key is not
+    /// offered. That matters against a peer in the middle, since a
+    /// signature over a token it relayed from a device would let it in
+    /// there under this host's key; a TLS client signature covers the
+    /// session it was made in and cannot be carried into another.
+    ///
+    /// A token that arrives inside TLS is refused the same way: the
+    /// session may end at that very peer. No AOSP device sends one
+    /// there. `connect_tls` does sign it.
     ///
     /// The host's CNXN, banner included, still goes out in the clear:
     /// the protocol opens with it, and the device asks for TLS only in
@@ -90,7 +96,8 @@ where
     ///
     /// Those of `connect_tls`, and [`ProtocolError::TlsNotOffered`] for
     /// a device that answers CNXN or AUTH instead of `STLS`, as the
-    /// legacy `adb tcpip` port and USB do.
+    /// legacy `adb tcpip` port and USB do. AUTH inside TLS is
+    /// [`ProtocolError::UnexpectedCommand`].
     pub async fn connect_tls_only<A: Authenticator>(
         transport: T,
         auth: A,
@@ -107,8 +114,11 @@ where
             );
             return Err(ProtocolError::TlsNotOffered.into());
         }
-        let cnxn = handshake.upgrade(first, tls).await?;
-        handshake.assemble(cnxn)
+        let first = handshake.upgrade(first, tls).await?;
+        if first.command != Command::Connect {
+            return Err(ProtocolError::UnexpectedCommand(first.command).into());
+        }
+        handshake.assemble(first)
     }
 }
 
@@ -139,11 +149,10 @@ where
 
         self.transport.start_tls(tls).await.map_err(Error::Io)?;
 
-        let pkt = self
-            .recv()
-            .await
-            .map_err(|e| self.classify_before_cnxn(e))?;
+        self.recv().await.map_err(|e| self.classify_before_cnxn(e))
+    }
 
+    async fn settle(&mut self, pkt: Packet) -> Result<Packet, Error<<T as ErrorType>::Error>> {
         match (pkt.command, AuthKind::try_from(pkt.arg0)) {
             (Command::Connect, _) => Ok(pkt),
             (Command::Auth, Ok(AuthKind::Token)) => {
