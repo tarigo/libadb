@@ -153,7 +153,8 @@ adb_status_t adb_connect(
  * sends a byte now and then does not push it back. If it passes first
  * the call returns ADB_ERR_TIMEOUT, closes the connection and leaves
  * no handle. It is a bound on the wait, not a schedule: the call may
- * return a few milliseconds late, never early.
+ * return a little late, by about a thousandth of a long wait on Linux,
+ * never early.
  *
  * Two things it does not bound. Resolving a host name is the system
  * resolver's blocking call, and the clock is only read again when that
